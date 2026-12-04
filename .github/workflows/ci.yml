@@ -1,0 +1,23 @@
+# Kalite kapısı: her Pull Request'te ve main/develop'a her gönderimde testleri çalıştırır.
+# Testlerden biri bile geçmezse PR'da kırmızı çarpı görünür ve birleştirme yapılmamalıdır.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kodu indir
+        uses: actions/checkout@v4
+
+      - name: Node.js 22 kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - name: Testleri çalıştır
+        run: npm test

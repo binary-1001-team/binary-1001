@@ -1,0 +1,23 @@
+# Bağımlılıklar
+node_modules/
+
+# Veritabanı, yedekler ve yüklenen dosyalar: Git'e asla girmez
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Gizli bilgiler (şifreler, API anahtarları)
+.env
+.env.*
+!.env.example
+
+# İşletim sistemi ve editör dosyaları
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Kayıt dosyaları
+*.log
+npm-debug.log*
