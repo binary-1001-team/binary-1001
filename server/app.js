@@ -173,7 +173,15 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
     const today = todayISO();
     const rows = S(
       `SELECT t.*, p.code, c.name col_name, c.kind col_kind, c.position col_pos,
-              a.name a_name, a.handle a_handle, u.name u_name, u.handle u_handle
+              a.name a_name, a.handle a_handle, u.name u_name, u.handle u_handle,
+              (SELECT COUNT(*) FROM subtasks st WHERE st.task_id=t.id) subtask_total,
+              (SELECT COUNT(*) FROM subtasks st WHERE st.task_id=t.id AND st.is_completed=1) subtask_completed,
+              EXISTS(
+                SELECT 1 FROM task_dependencies td
+                JOIN tasks blocked_task ON blocked_task.id=td.depends_on_task_id
+                JOIN board_columns blocked_col ON blocked_col.id=blocked_task.column_id
+                WHERE td.task_id=t.id AND blocked_col.kind!='done'
+              ) is_blocked
          FROM tasks t
          JOIN projects p ON p.id=t.project_id
          JOIN board_columns c ON c.id=t.column_id
@@ -215,6 +223,9 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
     return rows.map((r) => ({
       ...spentOf(r.id),
       attachmentCount: attMap.get(r.id) || 0,
+      subtaskTotal: r.subtask_total,
+      subtaskCompleted: r.subtask_completed,
+      isBlocked: !!r.is_blocked,
       id: r.id,
       key: `${r.code}-${r.number}`,
       number: r.number,
@@ -671,18 +682,113 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
     if (write) need(role, 'writeTask');
     return { pid: row.project_id, role, row };
   }
+  function relatedTaskAccess(taskId, user, { write = false } = {}) {
+    const row = S('SELECT id, project_id FROM tasks WHERE id=?').get(taskId);
+    if (!row) throw notFound('Görev bulunamadı');
+    const role = needRole(user, row.project_id);
+    if (write) need(role, 'writeTask');
+    return { pid: row.project_id, role, row };
+  }
+  function listSubtasks(taskId) {
+    return S('SELECT id, task_id, title, is_completed, position, created_at FROM subtasks WHERE task_id=? ORDER BY position, id')
+      .all(taskId)
+      .map((s) => ({
+        id: s.id, taskId: s.task_id, title: s.title, isCompleted: !!s.is_completed,
+        position: s.position, createdAt: s.created_at,
+      }));
+  }
+  function listDependencies(pid, taskId) {
+    return S('SELECT id, task_id, depends_on_task_id, created_at FROM task_dependencies WHERE task_id=? ORDER BY id')
+      .all(taskId)
+      .map((d) => ({
+        id: d.id, taskId: d.task_id, dependsOnTaskId: d.depends_on_task_id,
+        createdAt: d.created_at, dependsOnTask: getTask(pid, d.depends_on_task_id),
+      }));
+  }
   function taskDetail(pid, id) {
     const task = getTask(pid, id);
     const comments = S(
       `SELECT c.*, u.name u_name, u.handle u_handle FROM comments c JOIN users u ON u.id=c.user_id WHERE c.task_id=? ORDER BY c.created_at, c.id`
     ).all(id).map((cm) => ({ id: cm.id, body: cm.body, createdAt: cm.created_at, editedAt: cm.edited_at, user: { id: cm.user_id, name: cm.u_name, handle: cm.u_handle } }));
     const activity = readActivity(S(`${ACT_SELECT} WHERE a.task_id=? ORDER BY a.id DESC`).all(id));
-    return { task, comments, activity, attachments: listAttachments(id), timeEntries: listTime(id) };
+    return {
+      task, comments, activity, attachments: listAttachments(id), timeEntries: listTime(id),
+      subtasks: listSubtasks(id), dependencies: listDependencies(pid, id),
+    };
   }
 
   route('GET', '/api/tasks/:id', (c) => {
     const { pid, role, row } = taskAccess(c);
     return { ...taskDetail(pid, row.id), canDelete: CAN.deleteAnyTask.includes(role) || (role === 'takim_uyesi' && row.creator_id === c.user.id) };
+  });
+
+  route('GET', '/api/tasks/:id/subtasks', (c) => {
+    const { row } = taskAccess(c);
+    return listSubtasks(row.id);
+  });
+  route('POST', '/api/tasks/:id/subtasks', (c) => {
+    const { pid, row } = taskAccess(c, { write: true });
+    const title = String(c.body.title ?? '').trim();
+    if (!title || title.length > 200) throw bad('Alt görev başlığı gerekli (en fazla 200 karakter)');
+    const position = S('SELECT COALESCE(MAX(position),-1)+1 position FROM subtasks WHERE task_id=?').get(row.id).position;
+    const createdAt = Date.now();
+    const result = S('INSERT INTO subtasks(task_id,title,position,created_at) VALUES(?,?,?,?)')
+      .run(row.id, title, position, createdAt);
+    emit(pid, { type: 'changed', taskId: row.id });
+    return listSubtasks(row.id).find((s) => s.id === Number(result.lastInsertRowid));
+  });
+  route('PATCH', '/api/subtasks/:subtaskId', (c) => {
+    const subtask = S('SELECT id, task_id FROM subtasks WHERE id=?').get(+c.params.subtaskId);
+    if (!subtask) throw notFound('Alt görev bulunamadı');
+    const { pid } = relatedTaskAccess(subtask.task_id, c.user, { write: true });
+    if (typeof c.body.isCompleted !== 'boolean') throw bad('isCompleted true veya false olmalı');
+    S('UPDATE subtasks SET is_completed=? WHERE id=?').run(c.body.isCompleted ? 1 : 0, subtask.id);
+    emit(pid, { type: 'changed', taskId: subtask.task_id });
+    return listSubtasks(subtask.task_id).find((s) => s.id === subtask.id);
+  });
+  route('DELETE', '/api/subtasks/:subtaskId', (c) => {
+    const subtask = S('SELECT id, task_id FROM subtasks WHERE id=?').get(+c.params.subtaskId);
+    if (!subtask) throw notFound('Alt görev bulunamadı');
+    const { pid } = relatedTaskAccess(subtask.task_id, c.user, { write: true });
+    S('DELETE FROM subtasks WHERE id=?').run(subtask.id);
+    emit(pid, { type: 'changed', taskId: subtask.task_id });
+  });
+
+  route('GET', '/api/tasks/:id/dependencies', (c) => {
+    const { pid, row } = taskAccess(c);
+    return listDependencies(pid, row.id);
+  });
+  route('POST', '/api/tasks/:id/dependencies', (c) => {
+    const { pid, row } = taskAccess(c, { write: true });
+    const dependsOnTaskId = Number(c.body.dependsOnTaskId);
+    if (!Number.isSafeInteger(dependsOnTaskId) || dependsOnTaskId < 1) throw bad('Beklenen görev seçilmeli');
+    if (dependsOnTaskId === row.id) throw bad('Bir görev kendisine bağımlı olamaz');
+    const dependsOn = S('SELECT id, project_id FROM tasks WHERE id=?').get(dependsOnTaskId);
+    if (!dependsOn || dependsOn.project_id !== pid) throw bad('Beklenen görev aynı projede bulunmalı');
+    if (S('SELECT 1 FROM task_dependencies WHERE task_id=? AND depends_on_task_id=?').get(row.id, dependsOnTaskId)) {
+      throw new HttpError(409, 'Bu görev bağımlılığı zaten mevcut');
+    }
+    const cycle = S(
+      `WITH RECURSIVE reachable(id) AS (
+         SELECT depends_on_task_id FROM task_dependencies WHERE task_id=?
+         UNION
+         SELECT td.depends_on_task_id FROM task_dependencies td JOIN reachable r ON td.task_id=r.id
+       )
+       SELECT 1 FROM reachable WHERE id=? LIMIT 1`
+    ).get(dependsOnTaskId, row.id);
+    if (cycle) throw bad('Döngüsel görev bağımlılığı oluşturulamaz');
+    const createdAt = Date.now();
+    const result = S('INSERT INTO task_dependencies(task_id,depends_on_task_id,created_at) VALUES(?,?,?)')
+      .run(row.id, dependsOnTaskId, createdAt);
+    emit(pid, { type: 'changed', taskId: row.id });
+    return listDependencies(pid, row.id).find((d) => d.id === Number(result.lastInsertRowid));
+  });
+  route('DELETE', '/api/tasks/:id/dependencies/:depId', (c) => {
+    const { pid, row } = taskAccess(c, { write: true });
+    const dependency = S('SELECT id FROM task_dependencies WHERE id=? AND task_id=?').get(+c.params.depId, row.id);
+    if (!dependency) throw notFound('Görev bağımlılığı bulunamadı');
+    S('DELETE FROM task_dependencies WHERE id=?').run(dependency.id);
+    emit(pid, { type: 'changed', taskId: row.id });
   });
 
   route('PATCH', '/api/tasks/:id', (c) => {
@@ -990,7 +1096,15 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
 
   route('POST', '/api/tasks/:id/attachments', async (c) => {
     const { pid, row } = taskAccess(c, { write: true });
-    if (Number(c.req.headers['content-length'] || 0) > MAX_UPLOAD) throw new HttpError(413, 'Dosya 10 MB sınırını aşıyor');
+    if (Number(c.req.headers['content-length'] || 0) > MAX_UPLOAD) {
+      await new Promise((resolve, reject) => {
+        c.req.once('end', resolve);
+        c.req.once('error', reject);
+        c.req.once('aborted', () => reject(new HttpError(400, 'Yükleme yarıda kesildi')));
+        c.req.resume();
+      });
+      throw new HttpError(413, 'Dosya 10 MB sınırını aşıyor');
+    }
     const name = safeName(c.query.get('name'));
     const mime = safeMime(c.req.headers['content-type']);
     const stored = crypto.randomBytes(16).toString('hex');

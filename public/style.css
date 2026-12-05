@@ -125,6 +125,18 @@ main { padding: 22px 24px 60px; max-width: 1700px; margin: 0 auto; }
 .due { font-weight: 600; }
 .due.over { color: var(--danger); }
 .pill-over { background: var(--danger-soft); color: var(--danger); font-weight: 700; font-size: 11px; border-radius: 5px; padding: 0 6px; }
+.pill-progress, .pill-blocked { display: inline-flex; align-items: center; border-radius: 5px; padding: 1px 6px; font-size: 11px; font-weight: 700; margin: 0 4px 6px 0; }
+.pill-progress { background: var(--accent-soft); color: var(--accent); }
+.pill-blocked { background: var(--warn-soft); color: var(--warn); }
+.dependency-warning { margin-bottom: 8px; }
+.related-item { display: flex; align-items: center; gap: 8px; min-height: 32px; border-bottom: 1px solid var(--border); }
+.related-item > span:first-of-type { flex: 1; }
+.related-item input[type=checkbox] { width: auto; }
+.subtask-done { text-decoration: line-through; color: var(--muted); }
+.related-add { display: flex; gap: 8px; margin-top: 8px; }
+.related-add input, .related-add select { flex: 1; min-width: 0; }
+.link-button { border: 0; padding: 0; color: var(--accent); background: transparent; cursor: pointer; text-align: left; }
+.link-button:hover { text-decoration: underline; }
 
 /* Modal */
 .overlay { position: fixed; inset: 0; background: rgba(15, 18, 30, .55); z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: 40px 20px; overflow: auto; }

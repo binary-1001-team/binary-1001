@@ -1,4 +1,4 @@
-# Proje Yönetim Uygulaması — Faz 1 + Faz 2
+# Proje Yönetim Uygulaması — Faz 1 + Faz 2 + FR-09
 
 Yazılım Gereksinim Raporu'ndaki **12 "Must"** (FR-01…06, 10, 12…16) ve **6 "Should"** gereksinim (FR-07, 08, 11, 17, 18, 19)
 ile 7 fonksiyonel olmayan gereksinimin karşılığı çalışır durumda. Jira benzeri; iki özgünlük noktası: **Hızlı Komut Satırı** ve **Sorgu Dili**, aynı ayrıştırıcıyı paylaşır.
@@ -10,7 +10,7 @@ Gerekli: **Node.js 22.13+** (başka bağımlılık yok; SQLite Node'un içinde).
 ```bash
 npm start                # http://localhost:3000
 npm run demo             # (isteğe bağlı) başka terminalde örnek veri yükler
-npm test                 # 53 test: ayrıştırıcı, rapor hesapları, tüm API kabul kriterleri
+npm test                 # 55 test: ayrıştırıcı, rapor hesapları, tüm API kabul kriterleri
 ```
 
 **Faz 1'den yükseltme:** yeni sürümü ayrı klasöre açın, eski klasördeki `data` klasörünü yenisinin içine kopyalayın ve `npm start`
@@ -49,7 +49,13 @@ diğer kullanıcılar proje içinde Proje Yöneticisi, Takım Üyesi veya İzley
 | FR-18 Zaman takibi | göreve sayaç (kullanıcı başına tek sayaç; ikincisi başlatılırsa sorar, üst çubukta çalışan sayaç görünür) veya elle süre (`1s30d`, `45d`, `2s`); harcanan/tahmini kartta ve pano iş yükünde, aşılınca uyarı |
 | FR-19 Raporlar | Yönetici Panosu altında: burndown, haftalık tamamlanan görev sayısı, ortalama tamamlanma süresi; tarih aralığı seçilir, her grafiğin tablo karşılığı vardır |
 
-Faz 3 (alt görevler/bağımlılıklar, odak modu, sürüm yönetimi, Git/PR) henüz yok; FR-23 kapsam dışı.
+### Faz 3 — FR-09
+
+| Gereksinim | Karşılık |
+|---|---|
+| FR-09 Alt görevler ve bağımlılıklar | Görev penceresinden alt görev ekleme/tamamlama/silme; kartta tamamlanan/toplam sayacı. Aynı projedeki görevler arasında "beklediği görev" bağı kurma; henüz tamamlanmayan bağımlılık kartı engelli gösterir. Kendine bağımlılık, yinelenen bağ ve döngüsel bağımlılık engellenir. |
+
+Odak modu ve sürüm yönetimi sonraki fazlardadır; FR-23 kapsam dışı.
 
 ## Faz 2 karar notları
 
