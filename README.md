@@ -31,10 +31,12 @@ public/      ön yüz: tek sayfalık arayüz
 shared/      komut satırı ve sorgu dili ayrıştırıcısı (ön yüz ve arka uç ortak)
 test/        otomatik testler
 scripts/     demo verisi yükleme
-docs/        özellik listesi ve tasarım kararları
+docs/        özellik listesi, API dokümantasyonu ve kullanım kılavuzu
 ```
 
-Hangi gereksinimin nasıl karşılandığı: [docs/OZELLIKLER.md](docs/OZELLIKLER.md)
+- Özellik listesi ve tasarım kararları: [docs/OZELLIKLER.md](docs/OZELLIKLER.md)
+- API dokümantasyonu: [docs/API.md](docs/API.md)
+- Kurulum ve kullanım kılavuzu: [docs/KULLANIM_KILAVUZU.md](docs/KULLANIM_KILAVUZU.md)
 
 ## Ekip
 
