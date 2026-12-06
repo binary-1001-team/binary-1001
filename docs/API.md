@@ -123,6 +123,7 @@ Tüm hatalar tek tip JSON formatında döner. Bazı hatalar arayüzün veya iste
 | `projects`, `members` | Projeler (`code`, `task_seq`) ve proje içi üyelik/rol ilişkileri |
 | `board_columns` | Projeye özel Kanban sütunları (`name`, `kind`, `position`) |
 | `tasks`, `tags`, `task_tags` | Görev kartları, renkli etiketler ve çoka-çok etiket ilişkisi |
+| `subtasks`, `task_dependencies` | Görev içi alt görevler ve aynı projedeki görev bağımlılıkları |
 | `comments`, `watchers`, `notifications` | Yorumlar, görev izleyicileri ve tekilleştirilmiş (`dedupe_key`) bildirimler |
 | `activity` | Değiştirilemez işlem geçmişi (`task_id` FK değildir; görev silinse de kayıt korunur) |
 | `saved_queries` | Kullanıcı ve projeye özel kayıtlı arama sorguları |
@@ -151,6 +152,9 @@ Tüm hatalar tek tip JSON formatında döner. Bazı hatalar arayüzün veya iste
   "creator": { "id": 2, "name": "Ayşe Demir", "handle": "ayse" },
   "tags": [{ "id": 1, "name": "bug", "color": "#e5484d" }],
   "attachmentCount": 1,
+  "subtaskTotal": 3,
+  "subtaskCompleted": 1,
+  "isBlocked": false,
   "spentSec": 5400,
   "timersRunning": 0,
   "createdAt": 1796470000000,
@@ -352,8 +356,40 @@ Yapılandırılmış JSON alanlarıyla yeni görev oluşturur; `task_created` ak
 - **Hatalar (`422`):** Söz dizimi hatası, projede olmayan `@kişi` veya bulunamayan `/sablon:ad`.
 
 #### `GET /api/tasks/:id`
-Görevi; yorumları, aktivite geçmişini, dosya eklerini, zaman kayıtlarını ve `canDelete` bilgisini döndürür.
+Görevi; yorumları, aktivite geçmişini, dosya eklerini, zaman kayıtlarını, alt görevleri (`subtasks`), bağımlılıkları (`dependencies`) ve `canDelete` bilgisini döndürür.
 - **Yetki:** Proje üyesi veya Yönetici
+
+#### `GET /api/tasks/:id/subtasks`
+Görevin alt görevlerini `position, id` sırasıyla döndürür.
+- **Yetki:** Proje üyesi veya Yönetici
+
+#### `POST /api/tasks/:id/subtasks`
+Göreve yeni alt görev ekler.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
+- **İstek Gövdesi:** `{ "title": "API testlerini yaz" }` (1–200 karakter)
+- **Yanıt (`200`):** Oluşturulan alt görev (`{ id, taskId, title, isCompleted, position, createdAt }`)
+
+#### `PATCH /api/subtasks/:subtaskId`
+Alt görevin tamamlanma durumunu (`isCompleted`) ve/veya başlığını (`title`) günceller.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
+- **İstek Gövdesi:** `{ "isCompleted": true }` veya `{ "title": "Yeni başlık" }`
+
+#### `DELETE /api/subtasks/:subtaskId`
+Alt görevi siler.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
+
+#### `GET /api/tasks/:id/dependencies`
+Görevin beklediği görevleri (`dependsOnTask` detayıyla) döndürür.
+- **Yetki:** Proje üyesi veya Yönetici
+
+#### `POST /api/tasks/:id/dependencies`
+Görevler arasında "bu görev, şu görev bitmeden başlayamaz" bağımlılığı kurar. Kendine bağımlılık (`400`), farklı proje (`400`), yineleme (`409`) ve döngüsel bağımlılık (`400`) engellenir.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
+- **İstek Gövdesi:** `{ "dependsOnTaskId": 5 }`
+
+#### `DELETE /api/tasks/:id/dependencies/:depId`
+Görev bağımlılığını kaldırır.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
 
 #### `PATCH /api/tasks/:id`
 Kısmi güncelleme yapar (`title`, `description`, `assignee`, `priority`, `dueDate`, `estimateMin`, `tags`). Değişen her alan için `field_changed` aktivitesi kaydeder; yeni atamada izleyici ve bildirim ekler.

@@ -10,7 +10,7 @@ Gerekli: **Node.js 22.13+** (başka bağımlılık yok; SQLite Node'un içinde).
 ```bash
 npm start                # http://localhost:3000
 npm run demo             # (isteğe bağlı) başka terminalde örnek veri yükler
-npm test                 # 55 test: ayrıştırıcı, rapor hesapları, tüm API kabul kriterleri
+npm test                 # 63 test: ayrıştırıcı, rapor hesapları, tüm API kabul kriterleri
 ```
 
 **Faz 1'den yükseltme:** yeni sürümü ayrı klasöre açın, eski klasördeki `data` klasörünü yenisinin içine kopyalayın ve `npm start`

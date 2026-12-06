@@ -457,7 +457,7 @@ async function openTask(id) {
             state.view?.refresh?.();
           } catch (e) { toast(e.message, 'error'); }
         } }),
-        h('span', { class: subtask.isCompleted ? 'subtask-done' : '' }, subtask.title),
+        h('span', { class: 'related-title' + (subtask.isCompleted ? ' subtask-done' : '') }, subtask.title),
         w ? h('button', { class: 'btn sm ghost danger', title: 'Alt görevi sil', onclick: async () => {
           try {
             await api('DELETE', `/api/subtasks/${subtask.id}`);

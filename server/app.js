@@ -741,8 +741,21 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
     const subtask = S('SELECT id, task_id FROM subtasks WHERE id=?').get(+c.params.subtaskId);
     if (!subtask) throw notFound('Alt görev bulunamadı');
     const { pid } = relatedTaskAccess(subtask.task_id, c.user, { write: true });
-    if (typeof c.body.isCompleted !== 'boolean') throw bad('isCompleted true veya false olmalı');
-    S('UPDATE subtasks SET is_completed=? WHERE id=?').run(c.body.isCompleted ? 1 : 0, subtask.id);
+    const sets = [];
+    const vals = [];
+    if ('isCompleted' in c.body) {
+      if (typeof c.body.isCompleted !== 'boolean') throw bad('isCompleted true veya false olmalı');
+      sets.push('is_completed=?');
+      vals.push(c.body.isCompleted ? 1 : 0);
+    }
+    if ('title' in c.body) {
+      const title = String(c.body.title ?? '').trim();
+      if (!title || title.length > 200) throw bad('Alt görev başlığı gerekli (en fazla 200 karakter)');
+      sets.push('title=?');
+      vals.push(title);
+    }
+    if (!sets.length) throw bad('Güncellenecek alan belirtilmedi');
+    S(`UPDATE subtasks SET ${sets.join(',')} WHERE id=?`).run(...vals, subtask.id);
     emit(pid, { type: 'changed', taskId: subtask.task_id });
     return listSubtasks(subtask.task_id).find((s) => s.id === subtask.id);
   });

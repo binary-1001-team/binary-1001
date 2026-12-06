@@ -130,7 +130,8 @@ main { padding: 22px 24px 60px; max-width: 1700px; margin: 0 auto; }
 .pill-blocked { background: var(--warn-soft); color: var(--warn); }
 .dependency-warning { margin-bottom: 8px; }
 .related-item { display: flex; align-items: center; gap: 8px; min-height: 32px; border-bottom: 1px solid var(--border); }
-.related-item > span:first-of-type { flex: 1; }
+.related-item > .related-title, .related-item > .link-button { flex: 1; min-width: 0; word-break: break-word; }
+.related-item .pill-blocked { margin: 0; flex: none; }
 .related-item input[type=checkbox] { width: auto; }
 .subtask-done { text-decoration: line-through; color: var(--muted); }
 .related-add { display: flex; gap: 8px; margin-top: 8px; }

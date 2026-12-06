@@ -55,7 +55,12 @@ test('FR-09: alt görev CRUD ve görev listesi sayaçları', async () => {
   const listed = await user.get(`/api/tasks/${parent.id}/subtasks`);
   assert.deepEqual(listed.json.map((subtask) => subtask.id), [created.json.id]);
   assert.equal((await user.patch(`/api/subtasks/${created.json.id}`, { isCompleted: 'true' })).status, 400);
-  assert.equal((await user.patch(`/api/subtasks/${created.json.id}`, { isCompleted: true })).json.isCompleted, true);
+  assert.equal((await user.patch(`/api/subtasks/${created.json.id}`, { title: '   ' })).status, 400);
+  assert.equal((await user.patch(`/api/subtasks/${created.json.id}`, {})).status, 400);
+  const renamed = await user.patch(`/api/subtasks/${created.json.id}`, { title: 'Güncel adım', isCompleted: true });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.json.title, 'Güncel adım');
+  assert.equal(renamed.json.isCompleted, true);
 
   const task = (await user.get(`/api/tasks/${parent.id}`)).json.task;
   assert.equal(task.subtaskTotal, 1);
@@ -66,6 +71,8 @@ test('FR-09: alt görev CRUD ve görev listesi sayaçları', async () => {
 
   assert.equal((await user.del(`/api/subtasks/${created.json.id}`)).status, 200);
   assert.equal((await user.get(`/api/tasks/${parent.id}/subtasks`)).json.length, 0);
+  assert.equal((await user.patch(`/api/subtasks/${created.json.id}`, { isCompleted: false })).status, 404);
+  assert.equal((await user.del(`/api/subtasks/${created.json.id}`)).status, 404);
 });
 
 test('FR-09: görev bağımlılıkları, blok durumu ve çevrim engeli', async () => {
@@ -81,6 +88,7 @@ test('FR-09: görev bağımlılıkları, blok durumu ve çevrim engeli', async (
   assert.equal(dependency.status, 200);
   assert.equal(dependency.json.dependsOnTaskId, first.id);
   assert.equal((await user.post(`/api/tasks/${second.id}/dependencies`, { dependsOnTaskId: first.id })).status, 409);
+  assert.equal((await user.post(`/api/tasks/${first.id}/dependencies`, { dependsOnTaskId: second.id })).status, 400);
 
   const thirdDependency = await user.post(`/api/tasks/${third.id}/dependencies`, { dependsOnTaskId: second.id });
   assert.equal(thirdDependency.status, 200);
@@ -103,4 +111,37 @@ test('FR-09: görev bağımlılıkları, blok durumu ve çevrim engeli', async (
 
   assert.equal((await user.del(`/api/tasks/${third.id}/dependencies/${thirdDependency.json.id}`)).status, 200);
   assert.equal((await user.get(`/api/tasks/${third.id}/dependencies`)).json.length, 0);
+  assert.equal((await user.del(`/api/tasks/${third.id}/dependencies/${thirdDependency.json.id}`)).status, 404);
+});
+
+test('FR-09: yetki sınırları (izleyici/takım üyesi) ve görev silmede kademeli temizlik', async () => {
+  const member = client();
+  const viewer = client();
+  await member.post('/api/register', { name: 'Üye', email: 'fr09-uye@example.com', password: 'password123' });
+  await viewer.post('/api/register', { name: 'İzleyici', email: 'fr09-izleyici@example.com', password: 'password123' });
+  await user.post(`/api/projects/${projectId}/members`, { email: 'fr09-uye@example.com', role: 'takim_uyesi' });
+  await user.post(`/api/projects/${projectId}/members`, { email: 'fr09-izleyici@example.com', role: 'izleyici' });
+
+  const blocker = (await user.post(`/api/projects/${projectId}/tasks`, { title: 'Engelleyen' })).json;
+  const target = (await user.post(`/api/projects/${projectId}/tasks`, { title: 'Hedef görev' })).json;
+
+  const sub = await member.post(`/api/tasks/${target.id}/subtasks`, { title: 'Üye alt görevi' });
+  assert.equal(sub.status, 200);
+  const dep = await member.post(`/api/tasks/${target.id}/dependencies`, { dependsOnTaskId: blocker.id });
+  assert.equal(dep.status, 200);
+
+  assert.equal((await viewer.get(`/api/tasks/${target.id}/subtasks`)).status, 200);
+  assert.equal((await viewer.get(`/api/tasks/${target.id}/dependencies`)).status, 200);
+  assert.equal((await viewer.post(`/api/tasks/${target.id}/subtasks`, { title: 'İzleyici yazamaz' })).status, 403);
+  assert.equal((await viewer.patch(`/api/subtasks/${sub.json.id}`, { isCompleted: true })).status, 403);
+  assert.equal((await viewer.del(`/api/subtasks/${sub.json.id}`)).status, 403);
+  assert.equal((await viewer.post(`/api/tasks/${blocker.id}/dependencies`, { dependsOnTaskId: target.id })).status, 403);
+  assert.equal((await viewer.del(`/api/tasks/${target.id}/dependencies/${dep.json.id}`)).status, 403);
+
+  assert.equal((await user.del(`/api/tasks/${blocker.id}`)).status, 200);
+  assert.equal((await user.get(`/api/tasks/${target.id}`)).json.task.isBlocked, false);
+  assert.equal((await user.get(`/api/tasks/${target.id}/dependencies`)).json.length, 0);
+
+  assert.equal((await user.del(`/api/tasks/${target.id}`)).status, 200);
+  assert.equal(app.db.prepare('SELECT COUNT(*) c FROM subtasks WHERE task_id=?').get(target.id).c, 0);
 });
