@@ -6,11 +6,26 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { openDb } from './db.js';
+import { openDb, hashToken, SESSION_TTL_MS } from './db.js';
 import * as P from '../shared/parser.js';
 import * as R from './reports.js';
 
 export const MAX_UPLOAD = 10 * 1024 * 1024; // FR-07: dosya başına en fazla 10 MB
+
+// İstek gövdesinin kalanını okuyup atar (en fazla `limit` bayt ve `ms` milisaniye; aşılırsa bağlantıyı keser).
+function discardBody(req, limit, ms) {
+  return new Promise((resolve) => {
+    let n = 0;
+    const done = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => { req.destroy(); done(); }, ms);
+    req.unpipe();
+    req.on('data', (ch) => { n += ch.length; if (n > limit) { req.destroy(); done(); } });
+    req.on('end', done);
+    req.on('close', done);
+    req.on('error', done);
+    req.resume();
+  });
+}
 const INLINE_IMAGE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']); // SVG bilerek yok (betik taşıyabilir)
 const COLUMN_KINDS = ['todo', 'progress', 'custom', 'done', 'qa'];
 const PANEL_TYPES = ['my_tasks', 'due_soon', 'notifications', 'saved_query'];
@@ -467,9 +482,11 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
     loginAttempts.set(key, arr);
   }
   function startSession(res, userId) {
-    const token = crypto.randomBytes(32).toString('hex');
-    S('INSERT INTO sessions(token,user_id,created_at) VALUES(?,?,?)').run(token, userId, Date.now());
-    res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}`);
+    const token = crypto.randomBytes(32).toString('hex'); // tarayıcıya giden ham değer
+    const now = Date.now();
+    S('DELETE FROM sessions WHERE created_at < ?').run(now - SESSION_TTL_MS); // süresi dolanları temizle
+    S('INSERT INTO sessions(token,user_id,created_at) VALUES(?,?,?)').run(hashToken(token), userId, now); // veritabanına yalnızca özeti
+    res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`);
   }
   function makeHandle(name, email) {
     let base = P.norm(name.trim().split(/\s+/)[0]).replace(/[^a-z0-9_]/g, '') || P.norm(email.split('@')[0]).replace(/[^a-z0-9_]/g, '') || 'kullanici';
@@ -505,7 +522,7 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
   }, { public: true });
 
   route('POST', '/api/logout', (c) => {
-    if (c.token) S('DELETE FROM sessions WHERE token=?').run(c.token);
+    if (c.token) S('DELETE FROM sessions WHERE token=?').run(hashToken(c.token));
     c.res.setHeader('Set-Cookie', 'sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
   }, { public: true });
 
@@ -1550,7 +1567,7 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
       const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
       const token = parseCookies(req.headers.cookie).sid || null;
       const user = token
-        ? S('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?').get(token) || null
+        ? S('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.created_at>?').get(hashToken(token), Date.now() - SESSION_TTL_MS) || null
         : null;
       if (!user && !r.public) throw new HttpError(401, 'Oturum açmanız gerekiyor');
       let body = {};
@@ -1566,10 +1583,11 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
       if (result === STREAM) return;
       sendJson(res, 200, result);
     } catch (e) {
-      // gövdesi okunmamış büyük bir yükleme yarım kalmasın: yanıttan sonra bağlantıyı kapat
+      // Reddedilen yüklemenin kalan gövdesi, hata cevabından ÖNCE boşa okunur. Okunmamış veri varken soketi kapatmak
+      // Windows'ta bağlantıyı sıfırlar (ECONNRESET) ve istemci 413 cevabını göremez. Aşırı büyükse ya da süre dolarsa bağlantı kesilir.
       if (req.method === 'POST' && /\/attachments(\?|$)/.test(req.url) && !req.readableEnded) {
-        res.setHeader('Connection', 'close');
-        res.on('finish', () => req.destroy());
+        await discardBody(req, 2 * MAX_UPLOAD, 15_000);
+        if (res.socket?.destroyed) return; // sınır aşıldı, bağlantı kesildi: cevap gönderilemez
       }
       if (e instanceof HttpError) return sendJson(res, e.status, { error: e.message, ...e.extra });
       console.error(e);
