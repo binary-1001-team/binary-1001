@@ -26,7 +26,7 @@ diğer kullanıcılar proje içinde Proje Yöneticisi, Takım Üyesi veya İzley
 
 | Gereksinim | Karşılık |
 |---|---|
-| FR-01 Kayıt/giriş | e-posta+şifre (scrypt hash), ≥8 karakter, tekrar eden e-posta engeli, genel hata mesajı |
+| FR-01 Kayıt/giriş | e-posta+şifre (scrypt hash), ≥8 karakter, tekrar eden e-posta engeli, genel hata mesajı; oturum anahtarı veritabanında yalnızca SHA-256 özeti olarak saklanır, oturum 7 gün geçerlidir (süre sunucuda da denetlenir), çıkışta oturum silinir |
 | FR-02/03 Proje, roller | proje kodu (`WEB-12` numaralama), üye davet, rol atama, yetki matrisi **sunucuda** zorlanır (403), arayüzde gizlenir, rol değişikliği aktiviteye yazılır |
 | FR-04 Görev kartı | yalnızca başlık zorunlu; gecikmiş görevler işaretli |
 | FR-05 Etiketler | renkli, çoklu, tek tıkla filtre / filtreyi kaldır; renk yanında ad |
@@ -59,6 +59,13 @@ Faz 3 (alt görevler/bağımlılıklar, odak modu, sürüm yönetimi, Git/PR) he
 - Yüklenen dosyalar diskte `data/uploads` altında rastgele adla durur; yalnızca görsel türleri sayfada gösterilir, SVG/HTML dahil diğerleri indirmeye zorlanır (güvenlik).
 - Şablon adı harf/rakam/`_`/`-` olabilir, yalnızca rakamdan oluşamaz; `bug` ayrılmıştır. Yeni sütunlar ilk "Tamamlanan" sütunundan önce eklenir.
 - Zaman kaydı en fazla 24 saat/kayıt; ileri tarihli kayıt girilemez.
+
+## Oturum güvenliği
+
+- Giriş yapınca tarayıcıya rastgele 64 karakterlik ham anahtar `sid` çerezi olarak verilir (HttpOnly, SameSite=Lax). Veritabanındaki `sessions.token` sütununa ham değer değil SHA-256 özeti yazılır; her istekte çerezdeki değer özetlenip öyle aranır. Veritabanı dosyası sızsa bile içindeki değerle oturum açılamaz.
+- Oturum 7 gün geçerlidir. Süre yalnızca çerezde değil sunucuda da denetlenir (`created_at`); süresi dolan oturumlar her girişte silinir.
+- Çıkış yapınca o oturumun kaydı silinir, eski anahtar 401 döner. Aynı kullanıcının diğer cihazlardaki oturumları açık kalır.
+- Veritabanı sürümü 2'ye geçerken var olan oturumlar yerinde özetlenir (kullanıcılar çıkış yapmaz) ve 7 günden eskileri silinir. Tablo yapısı değişmez, yalnızca sütundaki değerin türü değişir.
 
 ## Karar notları (rapor net değildi)
 
