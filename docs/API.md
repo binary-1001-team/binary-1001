@@ -1,13 +1,13 @@
 # Binary 1001 — Kapsamlı API Dokümantasyonu
 
-Bu belge, Binary 1001 Proje Yönetim Uygulaması’nın (`server/app.js`, `server/db.js`, `server/reports.js`, `shared/parser.js`) sunduğu **51 HTTP REST ve SSE uç noktasını**, kimlik doğrulama ve oturum mekanizmasını, rol tabanlı yetkilendirme matrisini, veri modellerini, doğrulama sınırlarını ve hata yanıtlarını ayrıntılı örneklerle tanımlar.
+Bu belge, Binary 1001 Proje Yönetim Uygulaması’nın (`server/app.js`, `server/db.js`, `server/reports.js`, `shared/parser.js`) sunduğu **58 HTTP REST ve SSE uç noktasını**, **PR #3 (oturum güvenliği)** ve **PR #4 (FR-09 alt görevler ve görev bağımlılıkları)** güncellemeleri dahil olmak üzere kimlik doğrulama ve oturum yaşam döngüsünü, rol tabanlı yetkilendirme matrisini, veritabanı ve JSON veri modellerini, doğrulama sınırlarını, hata yanıtlarını ve uçtan uca örnekleri tanımlar.
 
 ---
 
 ## İçindekiler
 
 1. [Genel Kurallar ve Mimari](#1-genel-kurallar-ve-mimari)
-2. [Kimlik Doğrulama ve Oturum Yönetimi](#2-kimlik-doğrulama-ve-oturum-yönetimi)
+2. [Kimlik Doğrulama ve Oturum Güvenliği](#2-kimlik-doğrulama-ve-oturum-güvenliği)
 3. [Yetkilendirme ve Rol Matrisi](#3-yetkilendirme-ve-rol-matrisi)
 4. [Hata Biçimi ve HTTP Durum Kodları](#4-hata-biçimi-ve-http-durum-kodları)
 5. [Ortak Veri Modelleri ve Veritabanı Özeti](#5-ortak-veri-modelleri-ve-veritabanı-özeti)
@@ -15,7 +15,7 @@ Bu belge, Binary 1001 Proje Yönetim Uygulaması’nın (`server/app.js`, `serve
    - [6.1 Kimlik Doğrulama (`/api/register`, `/api/login`, `/api/logout`, `/api/me`)](#61-kimlik-doğrulama)
    - [6.2 Projeler ve Üyeler (`/api/projects`, `/members`)](#62-projeler-ve-üyeler)
    - [6.3 Etiketler (`/api/projects/:id/tags`)](#63-etiketler)
-   - [6.4 Görevler ve Hızlı Komut Satırı (`/tasks`, `/quick`, `/move`)](#64-görevler-ve-hızlı-komut-satırı)
+   - [6.4 Görevler, Alt Görevler, Bağımlılıklar ve Hızlı Komut Satırı (`/tasks`, `/subtasks`, `/dependencies`, `/quick`, `/move`)](#64-görevler-alt-görevler-bağımlılıklar-ve-hızlı-komut-satırı)
    - [6.5 Yorumlar (`/comments`)](#65-yorumlar)
    - [6.6 Bildirimler (`/api/notifications`)](#66-bildirimler)
    - [6.7 Aktivite Akışı (`/activity`)](#67-aktivite-akışı)
@@ -27,35 +27,76 @@ Bu belge, Binary 1001 Proje Yönetim Uygulaması’nın (`server/app.js`, `serve
    - [6.13 Zaman Takibi (`/timer`, `/time`)](#613-zaman-takibi)
    - [6.14 Kişisel Ana Sayfa Panosu (`/api/home`)](#614-kişisel-ana-sayfa-panosu)
    - [6.15 Canlı Güncelleme Akışı — SSE (`/api/stream`)](#615-canlı-güncelleme-akışı-sse)
-7. [Uçtan Uca İstek Akışı Örnekleri (curl & JavaScript)](#7-uçtan-uca-istek-akışı-örnekleri)
+7. [Uçtan Uca İstek Akışı Örnekleri (curl & JavaScript)](#7-uçtan-uca-istek-akışı-örnekleri-curl--javascript)
 
 ---
 
 ## 1. Genel Kurallar ve Mimari
 
 - **Taban URL:** Varsayılan olarak `http://localhost:3000` (`PORT` ortam değişkeni ile değiştirilebilir).
-- **Sunucu Yapısı:** Harici framework olmadan Node.js yerleşik `node:http` ve `node:sqlite` modülleriyle çalışır. `/api/*` dışındaki `GET`/`HEAD` istekleri `public/` ve `/shared/` altındaki statik dosyaları sunar (`GET`/`HEAD` dışındaki statik istekler `405` döner).
+- **Sunucu Yapısı:** Harici framework olmadan Node.js yerleşik `node:http`, `node:sqlite` ve `node:crypto` modülleriyle çalışır. `/api/*` dışındaki `GET`/`HEAD` istekleri `public/` ve `/shared/` altındaki statik dosyaları sunar (`GET`/`HEAD` dışındaki statik istekler `405 İzin verilmeyen yöntem` döner).
 - **İstek Gövdesi (`Content-Type` ve Boyut Sınırı):**
-  - Dosya yükleme (`POST /api/tasks/:id/attachments`) dışındaki tüm gövdeli `POST`, `PATCH`, `PUT` ve gövdeli `DELETE` isteklerinde `Content-Type: application/json` başlığı bulunmalıdır (aksi halde `415`).
-  - Standart JSON gövdesi en fazla **1.000.000 bayt** (~1 MB) olabilir (aşılırsa `413`).
+  - Dosya yükleme (`POST /api/tasks/:id/attachments`) dışındaki tüm gövdeli `POST`, `PATCH`, `PUT` ve gövdeli `DELETE` isteklerinde `Content-Type: application/json` başlığı bulunmalıdır (aksi halde `415 İçerik türü application/json olmalı`).
+  - Standart JSON gövdesi en fazla **1.000.000 bayt** (~1 MB) olabilir (aşılırsa `413 İstek çok büyük`). Geçersiz JSON gövdelerinde `400 Geçersiz JSON` döner.
   - Dosya eki yüklemeleri ham ikili akış (`{ raw: true }`) kabul eder ve dosya başına üst sınır **10 MB** (`10 * 1024 * 1024` bayt) olarak uygulanır.
-- **Yanıt Başlıkları:** Tüm JSON yanıtları `Content-Type: application/json; charset=utf-8`, `Cache-Control: no-store` ve `X-Content-Type-Options: nosniff` başlıklarıyla döner. Gövde döndürmeyen başarılı işlemler varsayılan olarak `{ "ok": true }` döndürür.
+  - **Reddedilen Büyük Yüklemelerin Güvenli Kapatılması (PR #3):** `POST /api/tasks/:id/attachments` isteği `413` gibi bir hata ile reddedildiğinde, sunucu hata yanıtını göndermeden önce `discardBody(req, 2 * MAX_UPLOAD, 15_000)` ile kalan gövdeyi boşa tüketir (en fazla `20 MB` veya `15 sn`). Bu sayede özellikle Windows üzerinde okunmamış veri nedeniyle TCP soketinin sıfırlanması (`ECONNRESET`) ve istemcinin `413` JSON yanıtını okuyamaması önlenir. Sınır aşılırsa soket kesilir.
+- **Yanıt Başlıkları:**
+  - Tüm JSON yanıtları `Content-Type: application/json; charset=utf-8`, `Cache-Control: no-store` ve `X-Content-Type-Options: nosniff` başlıklarıyla döner.
+  - Gövde döndürmeyen başarılı işlemler varsayılan olarak `200` koduyla `{ "ok": true }` döndürür.
 - **Tarih ve Zaman Damgaları:**
   - `createdAt`, `updatedAt`, `editedAt`, `at`, `startedAt`, `inProgressAt`, `doneAt` alanları **milisaniye cinsinden Unix epoch** tam sayısıdır (örn. `1796470000000`).
   - `dueDate`, `createdDate`, raporlardaki `from`/`to` ve zaman kaydındaki `date` alanları sunucunun `TZ` saat dilimine göre (varsayılan `Europe/Istanbul`) `YYYY-AA-GG` biçimindedir.
 
 ---
 
-## 2. Kimlik Doğrulama ve Oturum Yönetimi
+## 2. Kimlik Doğrulama ve Oturum Güvenliği
 
-- **Oturum Çerezi:** Başarılı kayıt veya giriş sonrasında sunucu 32 baytlık kriptografik olarak rastgele (`crypto.randomBytes(32)`) bir token üretip `sessions` tablosuna yazar ve `Set-Cookie` başlığı ile döndürür:
+Uygulama çerez tabanlı oturum yönetimi kullanır. PR #3 ile oturum anahtarlarının saklanması, ömrünün denetlenmesi, çıkış izolasyonu ve veritabanı geçişi güvenlik açısından sertleştirilmiştir.
+
+```mermaid
+sequenceDiagram
+  participant Client as İstemci (Tarayıcı / curl)
+  participant Server as Sunucu (server/app.js)
+  participant DB as SQLite (sessions)
+
+  Client->>Server: POST /api/login { email, password }
+  Server->>Server: scrypt + timingSafeEqual doğrulama
+  Server->>DB: DELETE FROM sessions WHERE created_at < (now - 7 gün)
+  Server->>Server: rawToken = randomBytes(32).toString('hex')
+  Server->>DB: INSERT INTO sessions(token = SHA256(rawToken), user_id, created_at)
+  Server-->>Client: 200 Me + Set-Cookie: sid=<rawToken>; HttpOnly; SameSite=Lax; Max-Age=604800
+
+  Client->>Server: GET /api/tasks/1 (Cookie: sid=<rawToken>)
+  Server->>DB: SELECT u.* FROM sessions s JOIN users u WHERE s.token = SHA256(sid) AND s.created_at > (now - 7 gün)
+  alt Geçerli ve süresi dolmamış oturum
+    Server-->>Client: 200 JSON yanıtı
+  else Yok, süresi dolmuş veya veritabanındaki hash doğrudan gönderilmiş
+    Server-->>Client: 401 { "error": "Oturum açmanız gerekiyor" }
+  end
+```
+
+- **Oturum Çerezi Üretimi:** Başarılı kayıt veya giriş sonrasında `startSession()` 32 baytlık kriptografik olarak rastgele (`crypto.randomBytes(32).toString('hex')`, 64 hex karakter) bir ham anahtar üretir ve yalnızca istemciye `Set-Cookie` başlığı ile iletir:
   ```http
-  Set-Cookie: sid=<64-hex-karakter>; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000
+  Set-Cookie: sid=<64-hex-karakter>; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800
   ```
-- **Şifre Güvenliği:** Şifreler `crypto.scryptSync` ve kullanıcı başına 16 baytlık rastgele tuz (`salt`) ile `salt:hash` biçiminde saklanır. Giriş doğrulaması sabit zamanlı `crypto.timingSafeEqual` ile yapılır; kullanıcı bulunamadığında bile sahte hash (`DUMMY_HASH`) üzerinden karşılaştırma yapılarak zamanlama saldırıları önlenir.
+- **Veritabanında SHA-256 Özetleme (`hashToken`):**
+  - Veritabanındaki `sessions.token` sütununa **asla ham anahtar yazılmaz**; `hashToken(token)` (`crypto.createHash('sha256').update(String(token)).digest('hex')`) ile elde edilen 64 karakterlik SHA-256 özeti saklanır.
+  - Her istekte gelen `sid` çerezi önce SHA-256 ile özetlenir, ardından `sessions` tablosunda aranır.
+  - **Güvenlik Etkisi:** Veritabanı dosyası (`data/app.db`) sızsa bile `sessions.token` sütunundaki değer doğrudan `Cookie: sid=<özet>` olarak kullanıldığında sunucu tekrar SHA-256 alacağı için eşleşmez ve `401` ile reddedilir.
+- **Çift Katmanlı 7 Günlük Oturum Süresi (`SESSION_TTL_MS`):**
+  - Oturum süresi `SESSION_TTL_MS = 7 * 24 * 3600 * 1000` milisaniye (**7 gün / 604.800 saniye**) olarak tanımlıdır.
+  - Süre yalnızca çerezin `Max-Age=604800` niteliğine bırakılmaz; her API isteğinde sunucu tarafında da `s.created_at > Date.now() - SESSION_TTL_MS` koşulu denetlenir. İstemci süresi dolmuş çerezi silmese veya eski çerezi tekrar gönderse bile sunucu `401` döndürür.
+  - Süresi dolmuş oturum kayıtları her yeni giriş veya kayıt sırasında (`startSession`) `DELETE FROM sessions WHERE created_at < ?` sorgusuyla temizlenir.
+- **Tekil Oturum Çıkışı ve Çoklu Cihaz İzolasyonu:**
+  - `POST /api/logout` yalnızca o istekte gelen `sid` çerezinin SHA-256 özetine karşılık gelen satırı `sessions` tablosundan siler ve `sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` çerezi gönderir.
+  - Çıkış yapılan oturumun anahtarı bir sonraki istekte anında `401` dönerken, aynı kullanıcının başka tarayıcı veya cihazlardaki aktif oturumları etkilenmeden açık kalır.
+  - Geçersiz veya veritabanında bulunmayan bir `sid` çereziyle yapılan çıkış isteği de hata vermez (`200 { "ok": true }`).
+- **Veritabanı Geçişi (`v2` — `migrateSessionsToHash`):**
+  - Eski sürümden (`SCHEMA_VERSION < 2`) açılan veritabanlarında `openDb()` önce 7 günden eski oturumları siler, ardından kalan düz metin oturum anahtarlarını yerinde `hashToken()` ile özetler; böylece aktif kullanıcıların oturumları bozulmaz. Geçiş yalnızca `user_version < 2` iken bir kez çalışır.
+- **Şifre Güvenliği:** Şifreler `crypto.scryptSync(pw, salt, 64)` ve kullanıcı başına 16 baytlık rastgele tuz (`salt`) ile `salt:hash` biçiminde saklanır. Giriş doğrulaması sabit zamanlı `crypto.timingSafeEqual` ile yapılır; e-posta bulunamadığında bile sahte özet (`DUMMY_HASH`) üzerinden karşılaştırma yapılarak zamanlama saldırıları (user enumeration) önlenir.
 - **İlk Kullanıcı Kuralı:** `users` tablosu boşken kayıt olan ilk kullanıcı otomatik olarak Sistem Yöneticisi (`is_admin = 1`) olur.
-- **Herkese Açık Uç Noktalar:** Yalnızca `POST /api/register`, `POST /api/login`, `POST /api/logout` ve `GET /api/me` oturum olmadan çağrılabilir. Diğer tüm `/api/*` uç noktaları geçerli `sid` çerezi gerektirir (yoksa `401 Oturum açmanız gerekiyor`).
-- **Giriş Hız Sınırı (Rate Limiting):** `POST /api/login` için `istemci_IP|e-posta` anahtarı bazında **60 saniyede en fazla 10 deneme** kabul edilir; aşıldığında `429` döner.
+- **Herkese Açık Uç Noktalar:** Yalnızca `POST /api/register`, `POST /api/login`, `POST /api/logout` ve `GET /api/me` oturum olmadan çağrılabilir (`{ public: true }`). Diğer tüm `/api/*` uç noktaları geçerli ve süresi dolmamış `sid` çerezi gerektirir (yoksa `401 Oturum açmanız gerekiyor`).
+- **Giriş Hız Sınırı (Rate Limiting):** `POST /api/login` için `istemci_IP|e-posta` anahtarı bazında **60 saniyede en fazla 10 deneme** kabul edilir; aşıldığında `429 Çok fazla deneme. Bir dakika sonra tekrar deneyin.` döner.
 
 ---
 
@@ -67,16 +108,16 @@ Sistemde genel `isAdmin` bayrağı ve proje içi `members.role` alanı birlikte 
 | --- | --- | --- |
 | `yonetici` | Yönetici | Sistem geneli (`is_admin = 1`). Tüm projelere otomatik olarak tam yetkiyle erişir; proje oluşturabilir ve silebilir. |
 | `proje_yoneticisi` | Proje Yöneticisi | Proje içi rol. Üye ekleme/rol değiştirme, sütun düzenleme, görev silme ve Yönetici Panosu/Raporlar dahil proje içi tüm yetkilere sahiptir. |
-| `takim_uyesi` | Takım Üyesi | Görev oluşturma, düzenleme, taşıma, yorum yazma, dosya/şablon/zaman ekleme yetkisine sahiptir. Yalnızca **kendi açtığı** görevleri silebilir; Yönetici Panosu ve Raporları göremez (`403`). |
-| `izleyici` | İzleyici | Salt okunur üyedir. Görevleri, aramayı, aktiviteyi ve Yönetici Panosu/Raporları görebilir; oluşturma/düzenleme/silme yapamaz (`403`). |
+| `takim_uyesi` | Takım Üyesi | Görev oluşturma, düzenleme, taşıma, alt görev ve bağımlılık yönetme, yorum yazma, dosya/şablon/zaman ekleme yetkisine sahiptir. Yalnızca **kendi açtığı** görevleri silebilir; Yönetici Panosu ve Raporları göremez (`403`). |
+| `izleyici` | İzleyici | Salt okunur üyedir. Görevleri, alt görevleri, bağımlılıkları, aramayı, aktiviteyi ve Yönetici Panosu/Raporları görebilir; oluşturma/düzenleme/silme yapamaz (`403`). |
 
 ### Uç Nokta Yetki Özeti
 
 - **Yalnızca Yönetici (`isAdmin`):** `POST /api/projects`, `DELETE /api/projects/:id`
 - **Yönetici veya Proje Yöneticisi:** `POST/PATCH .../members`, `POST/PATCH/DELETE .../columns`, herhangi bir görevi/dosyayı/şablonu/zaman kaydını silme
 - **Yönetici, Proje Yöneticisi veya İzleyici:** `GET /api/projects/:id/dashboard`, `GET /api/projects/:id/reports`
-- **Yönetici, Proje Yöneticisi veya Takım Üyesi:** Görev oluşturma/düzenleme/taşıma, yorum ekleme, etiket ekleme, dosya yükleme, şablon oluşturma, zaman sayacı başlatma, elle süre ekleme
-- **Projenin Her Üyesi (veya Yönetici):** `GET /api/projects/:id`, görev/aktivite/arama/şablon listeleme, dosya indirme, `/api/stream?project=...`
+- **Yönetici, Proje Yöneticisi veya Takım Üyesi:** Görev oluşturma/düzenleme/taşıma, alt görev ekleme/düzenleme/silme (`POST /api/tasks/:id/subtasks`, `PATCH/DELETE /api/subtasks/:subtaskId`), görev bağımlılığı ekleme/kaldırma (`POST /api/tasks/:id/dependencies`, `DELETE /api/tasks/:id/dependencies/:depId`), yorum ekleme, etiket ekleme, dosya yükleme, şablon oluşturma, zaman sayacı başlatma, elle süre ekleme
+- **Projenin Her Üyesi (veya Yönetici):** `GET /api/projects/:id`, görev/alt görev/bağımlılık/aktivite/arama/şablon listeleme, dosya indirme, `/api/stream?project=...`
 
 ---
 
@@ -99,12 +140,12 @@ Tüm hatalar tek tip JSON formatında döner. Bazı hatalar arayüzün veya iste
 | Durum Kodu | Açıklama |
 | --- | --- |
 | `200` | Başarılı |
-| `400` | Geçersiz istek verisi, sözdizimi hatası veya iş kuralı ihlali |
-| `401` | Oturum yok veya e-posta/şifre hatalı |
-| `403` | Yetkisiz işlem veya kullanıcı projenin üyesi değil |
-| `404` | İstenen kayıt veya uç nokta bulunamadı |
+| `400` | Geçersiz istek verisi, sözdizimi hatası, kendine/farklı projeye/döngüsel görev bağımlılığı veya iş kuralı ihlali |
+| `401` | Oturum yok, oturum süresi (7 gün) dolmuş, veritabanındaki özet doğrudan çerez olarak sunulmuş veya e-posta/şifre hatalı |
+| `403` | Yetkisiz işlem (örn. `izleyici` yazma girişimi) veya kullanıcı projenin üyesi değil |
+| `404` | İstenen kayıt (görev, alt görev, bağımlılık, proje vb.) veya uç nokta bulunamadı |
 | `405` | Statik dosyalara `GET`/`HEAD` dışı yöntem |
-| `409` | Tekillik veya durum çakışması (e-posta, proje kodu, sütun/şablon adı, çalışan sayaç, dolu sütun silme) |
+| `409` | Tekillik veya durum çakışması (e-posta, proje kodu, sütun/şablon adı, yinelenen görev bağımlılığı, çalışan sayaç, dolu sütun silme) |
 | `413` | JSON gövdesi > 1 MB veya dosya eki > 10 MB |
 | `415` | JSON gövde gönderilirken `Content-Type: application/json` eksik |
 | `422` | Hızlı komut satırı (`/quick`) ayrıştırma/doğrulama hatası |
@@ -115,14 +156,16 @@ Tüm hatalar tek tip JSON formatında döner. Bazı hatalar arayüzün veya iste
 
 ## 5. Ortak Veri Modelleri ve Veritabanı Özeti
 
-### SQLite Tablo Yapısı (`server/db.js`)
+### SQLite Tablo Yapısı (`server/db.js`, `SCHEMA_VERSION = 3`, 20 Tablo)
 
-| Tablo | Amaç |
+| Tablo | Amaç ve Önemli Kısıtlar |
 | --- | --- |
-| `users`, `sessions` | Kullanıcı hesapları (`scrypt` şifre özeti, `handle`, `is_admin`) ve aktif oturum token'ları |
+| `users`, `sessions` | Kullanıcı hesapları (`scrypt` şifre özeti, `handle`, `is_admin`) ve SHA-256 özetli oturumlar (`token PRIMARY KEY`, `user_id ON DELETE CASCADE`, `created_at` ile 7 gün TTL) |
 | `projects`, `members` | Projeler (`code`, `task_seq`) ve proje içi üyelik/rol ilişkileri |
 | `board_columns` | Projeye özel Kanban sütunları (`name`, `kind`, `position`) |
 | `tasks`, `tags`, `task_tags` | Görev kartları, renkli etiketler ve çoka-çok etiket ilişkisi |
+| `subtasks` | Görev içi alt görevler (`id`, `task_id ON DELETE CASCADE`, `title`, `is_completed IN (0,1)`, `position`, `created_at`; `idx_subtasks_task(task_id, position, id)`) |
+| `task_dependencies` | Aynı projedeki görev bağımlılıkları (`id`, `task_id ON DELETE CASCADE`, `depends_on_task_id ON DELETE CASCADE`, `created_at`; `UNIQUE(task_id, depends_on_task_id)`, `CHECK(task_id != depends_on_task_id)`, `idx_task_dependencies_depends_on`) |
 | `comments`, `watchers`, `notifications` | Yorumlar, görev izleyicileri ve tekilleştirilmiş (`dedupe_key`) bildirimler |
 | `activity` | Değiştirilemez işlem geçmişi (`task_id` FK değildir; görev silinse de kayıt korunur) |
 | `saved_queries` | Kullanıcı ve projeye özel kayıtlı arama sorguları |
@@ -131,6 +174,11 @@ Tüm hatalar tek tip JSON formatında döner. Bazı hatalar arayüzün veya iste
 | `time_entries` | Sayaç (`timer`) ve elle (`manual`) zaman kayıtları (kullanıcı başına en fazla 1 açık sayaç kısmi indeksi) |
 | `user_prefs` | Kullanıcıya özel kişisel ana sayfa panel düzeni (`home_layout` JSON) |
 | `task_events` | Burndown, haftalık tamamlama ve ortalama süre raporları için durum geçiş olayları |
+
+### Veritabanı Sürüm Geçişleri (`openDb`)
+- `v0 → v1`: Faz 2 tablolarının oluşturulması ve mevcut görevlerden `task_events` geçmişinin geriye dönük doldurulması (`backfillEvents`).
+- `v1 → v2` (**PR #3**): 7 günden eski oturumların silinmesi ve açık kalan düz metin `sessions.token` kayıtlarının yerinde SHA-256 ile özetlenmesi (`migrateSessionsToHash`).
+- `v2 → v3` (**PR #4 / FR-09**): `subtasks` ve `task_dependencies` tabloları ile indekslerinin oluşturulması.
 
 ### Görev (`Task`) Nesnesi
 
@@ -151,6 +199,9 @@ Tüm hatalar tek tip JSON formatında döner. Bazı hatalar arayüzün veya iste
   "creator": { "id": 2, "name": "Ayşe Demir", "handle": "ayse" },
   "tags": [{ "id": 1, "name": "bug", "color": "#e5484d" }],
   "attachmentCount": 1,
+  "subtaskTotal": 3,
+  "subtaskCompleted": 1,
+  "isBlocked": false,
   "spentSec": 5400,
   "timersRunning": 0,
   "createdAt": 1796470000000,
@@ -162,6 +213,41 @@ Tüm hatalar tek tip JSON formatında döner. Bazı hatalar arayüzün veya iste
 }
 ```
 
+- `subtaskTotal` (`number`): Göreve bağlı toplam alt görev sayısı.
+- `subtaskCompleted` (`number`): Tamamlanmış (`isCompleted: true`) alt görev sayısı.
+- `isBlocked` (`boolean`): Görevin beklediği görevlerden (`task_dependencies`) en az birinin sütun türü (`column.kind`) `'done'` değilse `true`; beklediği tüm görevler `'done'` sütununa taşındığında, ilgili sütun `'done'` yapıldığında, bağımlılık kaldırıldığında veya engelleyen görev silindiğinde `false` olur.
+
+### Alt Görev (`Subtask`) Nesnesi
+
+```json
+{
+  "id": 12,
+  "taskId": 1,
+  "title": "Safari 18 üzerinde çerez başlığını doğrula",
+  "isCompleted": false,
+  "position": 0,
+  "createdAt": 1796470600000
+}
+```
+
+### Görev Bağımlılığı (`TaskDependency`) Nesnesi
+
+```json
+{
+  "id": 7,
+  "taskId": 2,
+  "dependsOnTaskId": 1,
+  "createdAt": 1796470700000,
+  "dependsOnTask": {
+    "id": 1,
+    "key": "WEB-1",
+    "title": "Login sayfası mobilde çöküyor",
+    "column": { "id": 2, "name": "Devam Ediyor", "kind": "progress", "position": 1 },
+    "...": "tam Task nesnesi"
+  }
+}
+```
+
 ---
 
 ## 6. Uç Noktalar (Endpoints)
@@ -169,35 +255,50 @@ Tüm hatalar tek tip JSON formatında döner. Bazı hatalar arayüzün veya iste
 ### 6.1 Kimlik Doğrulama
 
 #### `POST /api/register`
-Yeni kullanıcı oluşturur, `handle` üretir (ilk kelimenin Türkçe karakterlerden arındırılmış hali; çakışmada `2`, `3`… eklenir) ve `sid` çerezi ayarlar.
+Yeni kullanıcı oluşturur, `handle` üretir (ilk kelimenin Türkçe karakterlerden arındırılmış hali; çakışmada `2`, `3`… eklenir), süresi dolmuş oturumları temizler, veritabanına token'ın SHA-256 özetini yazar ve 7 gün geçerli (`Max-Age=604800`) ham `sid` çerezi ayarlar.
 - **Yetki:** Herkese açık (`public`)
 - **İstek Gövdesi:**
   ```json
   { "name": "Ayşe Demir", "email": "ayse@demo.com", "password": "demo12345" }
   ```
   Kurallar: `name` 1–80 karakter; `email` geçerli biçim (küçük harfe çevrilir); `password` en az 8 karakter.
+- **Yanıt (`200`) ve Başlıklar:**
+  ```http
+  Set-Cookie: sid=<64-hex-karakter>; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800
+  ```
+  ```json
+  { "id": 2, "name": "Ayşe Demir", "email": "ayse@demo.com", "handle": "ayse", "isAdmin": false }
+  ```
+- **Hatalar:**
+  - `400`: Ad, e-posta veya şifre kuralı sağlanmadıysa.
+  - `409`: `{ "error": "Bu e-posta ile zaten bir kayıt var" }`.
+
+#### `POST /api/login`
+Kimlik bilgilerini sabit zamanlı olarak doğrular, süresi dolmuş eski oturumları (`created_at < now - 7 gün`) veritabanından temizler, yeni token'ın SHA-256 özetini `sessions` tablosuna yazar ve 7 gün geçerli (`Max-Age=604800`) ham `sid` çerezi döndürür. Dakikada en fazla 10 deneme kabul edilir.
+- **Yetki:** Herkese açık (`public`)
+- **İstek Gövdesi:**
+  ```json
+  { "email": "ayse@demo.com", "password": "demo12345" }
+  ```
 - **Yanıt (`200`):**
   ```json
   { "id": 2, "name": "Ayşe Demir", "email": "ayse@demo.com", "handle": "ayse", "isAdmin": false }
   ```
-- **Hatalar:** `400` (eksik/geçersiz alan), `409` (`Bu e-posta ile zaten bir kayıt var`).
-
-#### `POST /api/login`
-Oturum açar ve `sid` çerezi döndürür. Dakikada en fazla 10 deneme kabul edilir.
-- **Yetki:** Herkese açık (`public`)
-- **İstek Gövdesi:** `{ "email": "ayse@demo.com", "password": "demo12345" }`
-- **Yanıt (`200`):** `{ "id": 2, "name": "Ayşe Demir", "email": "ayse@demo.com", "handle": "ayse", "isAdmin": false }`
-- **Hatalar:** `401` (`E-posta veya şifre hatalı`), `429`.
+- **Hatalar:**
+  - `401`: `{ "error": "E-posta veya şifre hatalı" }` (kullanıcı yok/şifre yanlış ayrımı yapılmaz).
+  - `429`: `{ "error": "Çok fazla deneme. Bir dakika sonra tekrar deneyin." }`.
 
 #### `POST /api/logout`
-Sunucudaki oturumu siler ve `sid` çerezini geçersiz kılar (`Max-Age=0`).
+İstek çerezindeki `sid` token'ının SHA-256 özetine karşılık gelen oturum satırını siler ve `sid` çerezini geçersiz kılar (`Max-Age=0`). Kullanıcının başka tarayıcı/cihazlardaki diğer oturumları açık kalır; geçersiz ya da eksik `sid` gönderilse de hata döndürmez.
 - **Yetki:** Herkese açık (`public`)
+- **Yanıt Başlığı:** `Set-Cookie: sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`
 - **Yanıt (`200`):** `{ "ok": true }`
 
 #### `GET /api/me`
-Geçerli oturumdaki kullanıcı bilgisini döndürür.
+Geçerli ve sunucu tarafındaki 7 günlük süresi dolmamış oturumdaki kullanıcı bilgisini döndürür.
 - **Yetki:** Herkese açık (`public`)
-- **Yanıt (`200`):** `Me` nesnesi; oturum yoksa `401` (`Oturum açın`).
+- **Yanıt (`200`):** `Me` nesnesi (`{ id, name, email, handle, isAdmin }`).
+- **Hatalar:** `401` (`{ "error": "Oturum açın" }`) — çerez yoksa, oturum silinmişse, süresi (7 gün) dolmuşsa veya veritabanındaki hash doğrudan çerez olarak gönderilmişse.
 
 ---
 
@@ -233,7 +334,7 @@ Yeni proje oluşturur, 4 varsayılan sütun (`Yapılacak` [`todo`], `Devam Ediyo
 - **Hatalar:** `400`, `403`, `409` (`Bu proje kodu zaten kullanılıyor`).
 
 #### `DELETE /api/projects/:id`
-Projeyi, ilişkili tüm kayıtları ve diskteki dosya eklerini kalıcı olarak siler.
+Projeyi, ilişkili tüm kayıtları (görevler, alt görevler, bağımlılıklar, yorumlar, zaman kayıtları vb.) ve diskteki dosya eklerini kalıcı olarak siler.
 - **Yetki:** Yalnızca Yönetici (`isAdmin`)
 - **Yanıt (`200`):** `{ "ok": true }`
 
@@ -291,10 +392,10 @@ Projede yeni etiket oluşturur veya mevcut etiketin rengini günceller.
 
 ---
 
-### 6.4 Görevler ve Hızlı Komut Satırı
+### 6.4 Görevler, Alt Görevler, Bağımlılıklar ve Hızlı Komut Satırı
 
 #### `GET /api/projects/:id/tasks`
-Projedeki tüm görevleri sütun ve kart pozisyonuna göre sıralı döndürür.
+Projedeki tüm görevleri sütun ve kart pozisyonuna göre sıralı döndürür. Her `Task` nesnesi FR-09 kapsamında `subtaskTotal`, `subtaskCompleted` ve `isBlocked` alanlarını içerir.
 - **Yetki:** Proje üyesi veya Yönetici
 - **Yanıt (`200`):** `Task[]`
 
@@ -305,7 +406,7 @@ Yapılandırılmış JSON alanlarıyla yeni görev oluşturur; `task_created` ak
   ```json
   {
     "title": "API dokümantasyonunu güncelle",
-    "description": "Tüm faz 2 uç noktalarını ekle",
+    "description": "Tüm uç noktaları ekle",
     "assignee": "ayse",
     "priority": "orta",
     "dueDate": "2026-12-10",
@@ -320,7 +421,7 @@ Yapılandırılmış JSON alanlarıyla yeni görev oluşturur; `task_created` ak
   - `priority`: `dusuk`, `orta`, `yuksek`, `acil` veya `null`.
   - `dueDate`: `YYYY-AA-GG` veya `null`.
   - `estimateMin`: `0`–`99999` arası tam sayı (dakika) veya `null`.
-- **Yanıt (`200`):** Oluşturulan `Task` nesnesi.
+- **Yanıt (`200`):** Oluşturulan `Task` nesnesi (`subtaskTotal: 0`, `subtaskCompleted: 0`, `isBlocked: false`).
 
 #### `POST /api/projects/:id/quick`
 `shared/parser.js` ile tek satırlık hızlı komutu ayrıştırır.
@@ -352,8 +453,147 @@ Yapılandırılmış JSON alanlarıyla yeni görev oluşturur; `task_created` ak
 - **Hatalar (`422`):** Söz dizimi hatası, projede olmayan `@kişi` veya bulunamayan `/sablon:ad`.
 
 #### `GET /api/tasks/:id`
-Görevi; yorumları, aktivite geçmişini, dosya eklerini, zaman kayıtlarını ve `canDelete` bilgisini döndürür.
+Görevi; yorumları, aktivite geçmişini, dosya eklerini, zaman kayıtlarını, alt görevleri (`subtasks`), bağımlılıkları (`dependencies`) ve `canDelete` bilgisini döndürür.
 - **Yetki:** Proje üyesi veya Yönetici
+- **Yanıt (`200`):**
+  ```json
+  {
+    "task": {
+      "id": 2,
+      "key": "WEB-2",
+      "title": "Yayın paketini hazırla",
+      "subtaskTotal": 2,
+      "subtaskCompleted": 1,
+      "isBlocked": true,
+      "...": "..."
+    },
+    "comments": [],
+    "activity": [],
+    "attachments": [],
+    "timeEntries": [],
+    "subtasks": [
+      { "id": 1, "taskId": 2, "title": "Sürüm notlarını derle", "isCompleted": true, "position": 0, "createdAt": 1796470500000 },
+      { "id": 2, "taskId": 2, "title": "CI kontrolünü doğrula", "isCompleted": false, "position": 1, "createdAt": 1796470510000 }
+    ],
+    "dependencies": [
+      {
+        "id": 1,
+        "taskId": 2,
+        "dependsOnTaskId": 1,
+        "createdAt": 1796470520000,
+        "dependsOnTask": { "id": 1, "key": "WEB-1", "title": "Oturum güvenliği testi", "column": { "id": 2, "name": "Devam Ediyor", "kind": "progress", "position": 1 }, "...": "..." }
+      }
+    ],
+    "canDelete": true
+  }
+  ```
+
+#### `GET /api/tasks/:id/subtasks`
+Görevin alt görevlerini `position ASC, id ASC` sırasıyla döndürür.
+- **Yetki:** Proje üyesi veya Yönetici
+- **Yanıt (`200`):**
+  ```json
+  [
+    { "id": 1, "taskId": 2, "title": "Sürüm notlarını derle", "isCompleted": true, "position": 0, "createdAt": 1796470500000 }
+  ]
+  ```
+- **Hatalar:** `401`, `403` (proje üyesi değil), `404` (`Görev bulunamadı`).
+
+#### `POST /api/tasks/:id/subtasks`
+Göreve yeni alt görev ekler; `position` değerini `COALESCE(MAX(position), -1) + 1` olarak atar ve proje için SSE `changed` olayı yayar. *(Alt görev işlemleri `activity` tablosuna kayıt yazmaz.)*
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi` (`izleyici` → `403`)
+- **İstek Gövdesi:**
+  ```json
+  { "title": "API testlerini yaz" }
+  ```
+  Kurallar: Başlık kırpılır (`trim()`); boş olamaz, en fazla 200 karakter olabilir.
+- **Yanıt (`200`):**
+  ```json
+  { "id": 3, "taskId": 2, "title": "API testlerini yaz", "isCompleted": false, "position": 2, "createdAt": 1796470600000 }
+  ```
+- **Hatalar:**
+  - `400`: `{ "error": "Alt görev başlığı gerekli (en fazla 200 karakter)" }`.
+  - `403`: İzleyici veya proje dışı kullanıcı.
+  - `404`: `{ "error": "Görev bulunamadı" }`.
+
+#### `PATCH /api/subtasks/:subtaskId`
+Alt görevin tamamlanma durumunu (`isCompleted`) ve/veya başlığını (`title`) günceller; üst görevdeki `subtaskCompleted` sayacı güncellenir ve SSE `changed` olayı yayınlanır.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi` (`izleyici` → `403`)
+- **İstek Gövdesi:** Aşağıdaki alanlardan en az biri gönderilmelidir:
+  ```json
+  { "title": "Güncel adım", "isCompleted": true }
+  ```
+  Kurallar:
+  - `isCompleted` gönderilmişse kesinlikle `boolean` (`true` veya `false`) olmalıdır (`"true"` gibi metin değerleri `400` ile reddedilir).
+  - `title` gönderilmişse kırpılmış hali 1–200 karakter olmalıdır.
+- **Yanıt (`200`):**
+  ```json
+  { "id": 3, "taskId": 2, "title": "Güncel adım", "isCompleted": true, "position": 2, "createdAt": 1796470600000 }
+  ```
+- **Hatalar:**
+  - `400`: `isCompleted true veya false olmalı`, `Alt görev başlığı gerekli (en fazla 200 karakter)` veya `Güncellenecek alan belirtilmedi`.
+  - `403`: Yetkisiz rol/üyelik.
+  - `404`: `{ "error": "Alt görev bulunamadı" }`.
+
+#### `DELETE /api/subtasks/:subtaskId`
+Alt görevi kalıcı olarak siler ve SSE `changed` olayı yayar.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi` (`izleyici` → `403`)
+- **Yanıt (`200`):** `{ "ok": true }`
+- **Hatalar:** `403`, `404` (`{ "error": "Alt görev bulunamadı" }`).
+
+#### `GET /api/tasks/:id/dependencies`
+Görevin beklediği görevleri (`dependsOnTask` tam `Task` nesnesiyle birlikte) `id ASC` sırasıyla döndürür.
+- **Yetki:** Proje üyesi veya Yönetici
+- **Yanıt (`200`):**
+  ```json
+  [
+    {
+      "id": 1,
+      "taskId": 2,
+      "dependsOnTaskId": 1,
+      "createdAt": 1796470700000,
+      "dependsOnTask": {
+        "id": 1,
+        "key": "WEB-1",
+        "title": "Oturum güvenliği testi",
+        "column": { "id": 2, "name": "Devam Ediyor", "kind": "progress", "position": 1 },
+        "...": "..."
+      }
+    }
+  ]
+  ```
+- **Hatalar:** `401`, `403`, `404` (`Görev bulunamadı`).
+
+#### `POST /api/tasks/:id/dependencies`
+Görevler arasında *"bu görev (`:id`), beklediği görev (`dependsOnTaskId`) tamamlanmadan başlayamaz"* bağımlılığı kurar ve SSE `changed` olayı yayar. *(Bağımlılık işlemleri `activity` tablosuna kayıt yazmaz.)*
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi` (`izleyici` → `403`)
+- **İstek Gövdesi:**
+  ```json
+  { "dependsOnTaskId": 1 }
+  ```
+- **Sunucu Doğrulama Kuralları:**
+  1. `dependsOnTaskId` pozitif güvenli tam sayı (`>= 1`) olmalıdır (`400 Beklenen görev seçilmeli`).
+  2. Görev kendisine bağımlı yapılamaz (`400 Bir görev kendisine bağımlı olamaz`).
+  3. Beklenen görev var olmalı ve **aynı projede** yer almalıdır (`400 Beklenen görev aynı projede bulunmalı`).
+  4. Aynı `(task_id, depends_on_task_id)` çifti ikinci kez eklenemez (`409 Bu görev bağımlılığı zaten mevcut`).
+  5. Doğrudan veya dolaylı döngüsel bağımlılık (`WITH RECURSIVE` erişilebilirlik kontrolü: örn. `A → B → C` iken `C → A` eklenirse) engellenir (`400 Döngüsel görev bağımlılığı oluşturulamaz`).
+- **Yanıt (`200`):**
+  ```json
+  {
+    "id": 1,
+    "taskId": 2,
+    "dependsOnTaskId": 1,
+    "createdAt": 1796470700000,
+    "dependsOnTask": { "id": 1, "key": "WEB-1", "...": "..." }
+  }
+  ```
+- **Hatalar:** `400`, `403`, `404` (`Görev bulunamadı`), `409`.
+
+#### `DELETE /api/tasks/:id/dependencies/:depId`
+Görevin belirtilen bağımlılığını kaldırır (`id = :depId` ve `task_id = :id` eşleşmelidir) ve SSE `changed` olayı yayar. Başka beklediği açık görev kalmadıysa görevin `isBlocked` değeri `false` olur.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi` (`izleyici` → `403`)
+- **Yanıt (`200`):** `{ "ok": true }`
+- **Hatalar:** `403`, `404` (`Görev bulunamadı` veya `Görev bağımlılığı bulunamadı`).
 
 #### `PATCH /api/tasks/:id`
 Kısmi güncelleme yapar (`title`, `description`, `assignee`, `priority`, `dueDate`, `estimateMin`, `tags`). Değişen her alan için `field_changed` aktivitesi kaydeder; yeni atamada izleyici ve bildirim ekler.
@@ -361,15 +601,15 @@ Kısmi güncelleme yapar (`title`, `description`, `assignee`, `priority`, `dueDa
 - **Yanıt (`200`):** Güncel `Task` nesnesi.
 
 #### `DELETE /api/tasks/:id`
-Görevi ve diskteki eklerini siler; `task_deleted` aktivitesi ve `deleted` rapor olayı ekler.
+Görevi, kendisine bağlı tüm alt görevleri (`subtasks`), kendisinin bulunduğu tüm görev bağımlılıklarını (`task_dependencies` üzerinde hem `task_id` hem `depends_on_task_id` için `ON DELETE CASCADE`) ve diskteki eklerini siler; `task_deleted` aktivitesi ve `deleted` rapor olayı ekler. Bu görev başka bir görevi engelliyorsa o görevin `isBlocked` durumu otomatik güncellenir.
 - **Yetki:** `yonetici`, `proje_yoneticisi` herhangi bir görevi; `takim_uyesi` yalnızca kendi oluşturduğu (`creator_id === user.id`) görevi silebilir.
 - **Yanıt (`200`):** `{ "ok": true }`
 
 #### `POST /api/tasks/:id/move`
-Görevi hedef sütuna taşır veya aynı sütun içinde yeniden sıralar.
+Görevi hedef sütuna taşır veya aynı sütun içinde yeniden sıralar. *(Bir görev `isBlocked: true` durumunda olsa bile sütun taşıması sunucu tarafından engellenmez; engellilik durumu görsel uyarı olarak sunulur.)*
 - **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
 - **İstek Gövdesi:** `{ "columnId": 2, "beforeTaskId": 5 }` veya `{ "columnId": 2, "index": 0 }` (`beforeTaskId` / `index` verilmezse sona ekler)
-- **Yan Etkiler:** Sütun değiştiyse `status_changed` aktivitesi, izleyenlere bildirim (`status`), `moved` olay kaydı (`task_events`) ve `inProgressAt`/`doneAt` güncellenir.
+- **Yan Etkiler:** Sütun değiştiyse `status_changed` aktivitesi, izleyenlere bildirim (`status`), `moved` olay kaydı (`task_events`) ve `inProgressAt`/`doneAt` güncellenir. Bir görev `done` türündeki bir sütuna taşındığında onu bekleyen diğer görevlerin `isBlocked` değeri otomatik olarak yeniden hesaplanır (`false` olabilir).
 - **Yanıt (`200`):** Güncel `Task` nesnesi.
 
 ---
@@ -380,18 +620,18 @@ Görevi hedef sütuna taşır veya aynı sütun içinde yeniden sıralar.
 Göreve yorum ekler. Metindeki `@handle` ifadeleri proje üyeleriyle eşleşirse izleyiciye ekler ve `mention` bildirimi gönderir.
 - **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
 - **İstek Gövdesi:** `{ "body": "Safari'de de tekrar ediyor mu @ayse?" }` (1–5000 karakter)
-- **Yanıt (`200`):** `{ task, comments, activity, attachments, timeEntries }`
+- **Yanıt (`200`):** `{ task, comments, activity, attachments, timeEntries, subtasks, dependencies }`
 
 #### `PATCH /api/comments/:id`
 Yorum metnini günceller (`editedAt` zaman damgasını set eder).
 - **Yetki:** Yalnızca yorumu yazan kullanıcı
 - **İstek Gövdesi:** `{ "body": "Güncellenmiş yorum" }`
-- **Yanıt (`200`):** `{ task, comments, activity, attachments, timeEntries }`
+- **Yanıt (`200`):** `{ task, comments, activity, attachments, timeEntries, subtasks, dependencies }`
 
 #### `DELETE /api/comments/:id`
 Yorumu siler.
 - **Yetki:** Yalnızca yorumu yazan kullanıcı
-- **Yanıt (`200`):** `{ task, comments, activity, attachments, timeEntries }`
+- **Yanıt (`200`):** `{ task, comments, activity, attachments, timeEntries, subtasks, dependencies }`
 
 ---
 
@@ -523,7 +763,7 @@ Ham ikili gövde (`raw`) olarak görev eki yükler.
 - **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
 - **Sorgu Parametresi:** `name` (dosya adı, güvenli karakterlere çevrilir, maks. 120 karakter)
 - **Başlık:** `Content-Type` (dosya MIME türü)
-- **Sınırlar:** En fazla **10 MB**, boş (`0` bayt) yüklemeler `400` ile reddedilir.
+- **Sınırlar:** En fazla **10 MB**, boş (`0` bayt) yüklemeler `400` ile reddedilir. Reddedilen büyük yüklemelerde kalan gövde boşa okunarak istemcinin `413` yanıtını temiz alması sağlanır.
 - **Yanıt (`200`):** `{ "id": 1, "name": "ekran.png", "mime": "image/png", "size": 2048, "image": true, "user": { ... }, "at": 1796470500000 }`
 
 #### `GET /api/attachments/:id`
@@ -545,7 +785,7 @@ Yeni sütun ekler (en fazla 12 sütun; `done` dışındaki sütunlar ilk `done` 
 - **Yanıt (`200`):** Güncel `BoardColumn[]` dizisi.
 
 #### `PATCH /api/columns/:id`
-Sütun adını ve/veya türünü değiştirir. Tür değiştiyse sütundaki görevlerin zaman damgaları ve `task_events` kayıtları güncellenir.
+Sütun adını ve/veya türünü değiştirir. Tür değiştiyse sütundaki görevlerin zaman damgaları, `task_events` kayıtları ve bağımlı görevlerin `isBlocked` hesaplaması güncellenir.
 - **Yetki:** `yonetici`, `proje_yoneticisi`
 - **İstek Gövdesi:** `{ "name": "İnceleme", "kind": "custom" }`
 
@@ -654,19 +894,19 @@ Kullanıcının ana sayfa panel düzenini kaydeder (en fazla 12 panel).
 `text/event-stream` bağlantısı açar (`retry: 3000`, 25 saniyede bir `: ping`).
 - **Sorgu Parametresi:** `project` (proje ID'si; `0` veya boş ise yalnızca kullanıcı bildirim olayları gelir)
 - **Olay Yükleri:**
-  - `data: {"type":"changed","taskId":1}`
+  - `data: {"type":"changed","taskId":1}` — görev oluşturma/düzenleme/taşıma/silme, alt görev CRUD, görev bağımlılığı ekleme/silme, yorum, dosya eki ve zaman kaydı işlemlerinde yayınlanır.
   - `data: {"type":"columns"}`
   - `data: {"type":"members"}`
   - `data: {"type":"notify"}`
 
 ---
 
-## 7. Uçtan Uca İstek Akışı Örnekleri
+## 7. Uçtan Uca İstek Akışı Örnekleri (curl & JavaScript)
 
-### `curl` ile Giriş, Görev Oluşturma, Süre Ekleme ve Dosya Yükleme
+### `curl` ile Giriş, Görev Oluşturma, Alt Görev / Bağımlılık Yönetimi ve Çıkış
 
 ```bash
-# 1. Giriş yap ve oturum çerezini kaydet
+# 1. Giriş yap ve 7 günlük oturum çerezini kaydet
 curl -i -c cookie.txt -X POST http://localhost:3000/api/login \
   -H "Content-Type: application/json" \
   -d '{"email":"yonetici@demo.com","password":"demo12345"}'
@@ -676,22 +916,91 @@ curl -b cookie.txt -X POST http://localhost:3000/api/projects \
   -H "Content-Type: application/json" \
   -d '{"name":"Mobil Uygulama","code":"MOB","description":"iOS ve Android"}'
 
-# 3. Hızlı komut satırı ile görev oluştur
+# 3. Hızlı komut satırı ve standart API ile iki görev oluştur
 curl -b cookie.txt -X POST http://localhost:3000/api/projects/1/quick \
   -H "Content-Type: application/json" \
-  -d '{"text":"Sepet ekranı hatası @ayse #bug !acil ^yarin ~3s","confirm":true}'
+  -d '{"text":"Oturum özetleme @ayse #guvenlik !acil ^yarin ~3s","confirm":true}'
 
-# 4. Göreve 45 dakika elle süre ekle
+curl -b cookie.txt -X POST http://localhost:3000/api/projects/1/tasks \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Sürüm doğrulaması","priority":"yuksek"}'
+
+# 4. İlk göreve alt görev ekle, tamamla ve görev detayını kontrol et
+curl -b cookie.txt -X POST http://localhost:3000/api/tasks/1/subtasks \
+  -H "Content-Type: application/json" \
+  -d '{"title":"SHA-256 geçiş testini yaz"}'
+
+curl -b cookie.txt -X PATCH http://localhost:3000/api/subtasks/1 \
+  -H "Content-Type: application/json" \
+  -d '{"isCompleted":true}'
+
+# 5. Görev bağımlılığı kur (2 numaralı görev, 1 numaralı görev bitmeden başlamasın)
+curl -b cookie.txt -X POST http://localhost:3000/api/tasks/2/dependencies \
+  -H "Content-Type: application/json" \
+  -d '{"dependsOnTaskId":1}'
+
+# 6. Göreve 45 dakika elle süre ekle ve log dosyası yükle
 curl -b cookie.txt -X POST http://localhost:3000/api/tasks/1/time \
   -H "Content-Type: application/json" \
   -d '{"minutes":45,"note":"Hata incelemesi"}'
 
-# 5. Göreve log dosyası yükle (ham akış)
 curl -b cookie.txt -X POST "http://localhost:3000/api/tasks/1/attachments?name=hata.log" \
   -H "Content-Type: text/plain" \
   --data-binary @hata.log
 
-# 6. Sorgu dili ile arama yap
-curl -b cookie.txt --get http://localhost:3000/api/projects/1/search \
-  --data-urlencode "q=etiket = #bug AND durum != Tamamlandı ORDER BY oncelik DESC"
+# 7. Çıkış yap (yalnızca bu cookie.txt oturumunu geçersiz kılar)
+curl -b cookie.txt -X POST http://localhost:3000/api/logout
+```
+
+### Node.js (`fetch`) ile Oturum, Alt Görev ve Bağımlılık Döngü Kontrolü Örneği
+
+```js
+const base = 'http://localhost:3000';
+let cookie = '';
+
+async function req(method, path, body) {
+  const res = await fetch(base + path, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const setCookie = res.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';')[0];
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status, data });
+  return data;
+}
+
+// 1. Giriş yap (7 günlük sid çerezi alınır; DB'de SHA-256 özeti tutulur)
+await req('POST', '/api/login', { email: 'yonetici@demo.com', password: 'demo12345' });
+
+// 2. İki görev oluştur ve alt görev / bağımlılık ekle
+const project = await req('POST', '/api/projects', { name: 'Çekirdek', code: 'CORE' });
+const meta = await req('GET', `/api/projects/${project.id}`);
+const t1 = await req('POST', `/api/projects/${project.id}/tasks`, { title: 'Oturum katmanı' });
+const t2 = await req('POST', `/api/projects/${project.id}/tasks`, { title: 'Yayın paketi' });
+
+const sub = await req('POST', `/api/tasks/${t1.id}/subtasks`, { title: 'TTL denetimini ekle' });
+await req('PATCH', `/api/subtasks/${sub.id}`, { isCompleted: true });
+
+await req('POST', `/api/tasks/${t2.id}/dependencies`, { dependsOnTaskId: t1.id });
+console.log('t2 engelli mi?', (await req('GET', `/api/tasks/${t2.id}`)).task.isBlocked); // true
+
+// 3. Döngüsel bağımlılık denemesi sunucu tarafından 400 ile engellenir
+try {
+  await req('POST', `/api/tasks/${t1.id}/dependencies`, { dependsOnTaskId: t2.id });
+} catch (err) {
+  console.log('Beklenen engel:', err.status, err.message); // 400 Döngüsel görev bağımlılığı oluşturulamaz
+}
+
+// 4. t1 Tamamlandı sütununa taşınınca t2 engeli kalkar
+const doneCol = meta.columns.find((c) => c.kind === 'done');
+await req('POST', `/api/tasks/${t1.id}/move`, { columnId: doneCol.id });
+console.log('t2 şimdi engelli mi?', (await req('GET', `/api/tasks/${t2.id}`)).task.isBlocked); // false
+
+// 5. Güvenli çıkış
+await req('POST', '/api/logout');
 ```
