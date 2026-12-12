@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createApp } from '../server/app.js';
-import { openDb, hashToken, SESSION_TTL_MS } from '../server/db.js';
+import { openDb, hashToken, SESSION_TTL_MS, SCHEMA_VERSION } from '../server/db.js';
 
 let app;
 let base;
@@ -96,7 +96,7 @@ test('veritabanı geçişi: eski düz metin oturumlar hash\'lenir (açık oturum
   db.exec('PRAGMA user_version = 1;'); // Faz 2 görünümü: oturumlar düz metin
   db.close();
   const m = openDb(file);
-  assert.equal(m.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(m.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   const tokens = m.prepare('SELECT token FROM sessions').all().map((r) => r.token);
   assert.deepEqual(tokens, [hashToken('taze-ham-token')]);
   m.close();
