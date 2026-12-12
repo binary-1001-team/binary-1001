@@ -35,3 +35,7 @@ Müşteri sunumlarında ürünün temel yeteneklerini uçtan uca ve akıcı şek
 3. **Hızlı Görev Oluşturma (`Ctrl + K`):** Komut paletini açarak tek satırlık sözdizimi ile anında görev oluşturma:
    ```text
    Login hatası @ayse #bug !yuksek ^cuma ~2s
+   ```
+4. **Alt Görevler ve Bağımlılıklar (FR-09):** Görev detay penceresinde alt görev ekleyip tamamlama, başka bir göreve bağımlılık tanımlama ve kart üzerindeki ilerleme/engelli rozetlerini gösterme.
+5. **Gelişmiş Arama ve Sorgu Dili (FR-15):** Arama sekmesinde `etiket = #bug AND durum != Tamamlandı` sorgusuyla filtreleme ve kayıtlı sorguyu çalıştırma.
+6. **Yönetici Panosu ve İlerleme Raporları (FR-16 / FR-19):** Proje ilerleme yüzdesi, ekip iş yükü, riskli görevler, burndown ve haftalık tamamlanan görev grafiklerini gösterme.
