@@ -92,6 +92,8 @@ shared/
   parser.js    Ön yüz ve arka uç tarafından ortak kullanılan komut + sorgu dili ayrıştırıcısı
 scripts/
   demo-seed.js Örnek kullanıcılar, proje, görev, yorum ve ekleri yükleyen betik
+docs/
+  API.md, KULLANIM_KILAVUZU.md, OZELLIKLER.md, TEST-PLANI.md, DOD-VE-DEMO.md, TASARIM.md
 test/
   parser.test.js, reports.test.js, api.test.js, api2.test.js,
   auth-project.test.js, security.test.js, api3.test.js

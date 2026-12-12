@@ -948,7 +948,11 @@ curl -b cookie.txt -X POST "http://localhost:3000/api/tasks/1/attachments?name=h
   -H "Content-Type: text/plain" \
   --data-binary @hata.log
 
-# 7. Çıkış yap (yalnızca bu cookie.txt oturumunu geçersiz kılar)
+# 7. Sorgu dili ile arama yap
+curl -b cookie.txt --get http://localhost:3000/api/projects/1/search \
+  --data-urlencode "q=etiket = #bug AND durum != Tamamlandı ORDER BY oncelik DESC"
+
+# 8. Çıkış yap (yalnızca bu cookie.txt oturumunu geçersiz kılar)
 curl -b cookie.txt -X POST http://localhost:3000/api/logout
 ```
 
