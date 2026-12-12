@@ -595,6 +595,38 @@ Görevin belirtilen bağımlılığını kaldırır (`id = :depId` ve `task_id =
 - **Yanıt (`200`):** `{ "ok": true }`
 - **Hatalar:** `403`, `404` (`Görev bulunamadı` veya `Görev bağımlılığı bulunamadı`).
 
+#### `GET /api/tasks/:id/subtasks`
+Görevin alt görevlerini `position, id` sırasıyla döndürür.
+- **Yetki:** Proje üyesi veya Yönetici
+
+#### `POST /api/tasks/:id/subtasks`
+Göreve yeni alt görev ekler.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
+- **İstek Gövdesi:** `{ "title": "API testlerini yaz" }` (1–200 karakter)
+- **Yanıt (`200`):** Oluşturulan alt görev (`{ id, taskId, title, isCompleted, position, createdAt }`)
+
+#### `PATCH /api/subtasks/:subtaskId`
+Alt görevin tamamlanma durumunu (`isCompleted`) ve/veya başlığını (`title`) günceller.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
+- **İstek Gövdesi:** `{ "isCompleted": true }` veya `{ "title": "Yeni başlık" }`
+
+#### `DELETE /api/subtasks/:subtaskId`
+Alt görevi siler.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
+
+#### `GET /api/tasks/:id/dependencies`
+Görevin beklediği görevleri (`dependsOnTask` detayıyla) döndürür.
+- **Yetki:** Proje üyesi veya Yönetici
+
+#### `POST /api/tasks/:id/dependencies`
+Görevler arasında "bu görev, şu görev bitmeden başlayamaz" bağımlılığı kurar. Kendine bağımlılık (`400`), farklı proje (`400`), yineleme (`409`) ve döngüsel bağımlılık (`400`) engellenir.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
+- **İstek Gövdesi:** `{ "dependsOnTaskId": 5 }`
+
+#### `DELETE /api/tasks/:id/dependencies/:depId`
+Görev bağımlılığını kaldırır.
+- **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`
+
 #### `PATCH /api/tasks/:id`
 Kısmi güncelleme yapar (`title`, `description`, `assignee`, `priority`, `dueDate`, `estimateMin`, `tags`). Değişen her alan için `field_changed` aktivitesi kaydeder; yeni atamada izleyici ve bildirim ekler.
 - **Yetki:** `yonetici`, `proje_yoneticisi`, `takim_uyesi`

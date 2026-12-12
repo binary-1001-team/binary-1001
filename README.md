@@ -1,6 +1,6 @@
 # Binary 1001 – Proje Yönetim Uygulaması
 
-Yazılım ekipleri için Jira benzeri bir proje yönetim uygulaması. Kanban panosu, etiketler, yorumlar, bildirimler, süre takibi ve yönetici panosu içerir.
+Yazılım ekipleri için Jira benzeri bir proje yönetim uygulaması. Kanban panosu, alt görevler ve görev bağımlılıkları, etiketler, yorumlar, bildirimler, süre takibi ve yönetici panosu içerir.
 
 **Özgünlük noktaları:**
 
