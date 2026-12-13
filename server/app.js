@@ -539,6 +539,17 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
 
   route('GET', '/api/me', (c) => (c.user ? meOut(c.user) : (() => { throw new HttpError(401, 'Oturum açın'); })()), { public: true });
 
+  // ---- sağlık kontrolü (SCRUM-43)
+  route('GET', '/api/health', () => {
+    S('SELECT 1').get();
+    return {
+      status: 'ok',
+      uptimeSec: Math.floor(process.uptime()),
+      db: 'ok',
+      version: '2.0.0',
+    };
+  }, { public: true });
+
   // ---- projeler (FR-02)
   route('GET', '/api/projects', (c) => {
     const rows = c.user.is_admin
