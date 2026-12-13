@@ -1,4 +1,6 @@
-# Gereksinim Doğrulama Matrisi (FR-01 – FR-19)
+# Gereksinim Doğrulama Matrisi (SCRUM-58)
+
+Sorumlu: Zeki Can Karadeniz · Kapsam: **FR-01 – FR-19** (12 Must + 6 Should + 1 Faz 3)
 
 Bu belge, uygulamada çalışır durumda olan **12 Must** (`FR-01`–`FR-06`, `FR-10`, `FR-12`–`FR-16`), **6 Should** (`FR-07`, `FR-08`, `FR-11`, `FR-17`, `FR-18`, `FR-19`) ve **1 Faz 3** (`FR-09`) olmak üzere toplam **19 fonksiyonel gereksinimin** otomatik testler ve tarayıcı duman testi (smoke test) ile izlenebilirlik kanıtını sunar.
 
