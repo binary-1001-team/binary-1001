@@ -69,7 +69,7 @@ Uygulama `npm start` + `npm run demo` ile yerel ortamda açılıp aşağıdaki 6
 
 ## 4. Duman Testinde Gözlenen Küçük İyileştirme Notları (Engelleyici Olmayan)
 
-Tarayıcı duman testinde hiçbir gereksinimi bozan veya hata veren bir bulgu çıkmamıştır; ilerideki sprintlerde iyileştirilebilecek 4 küçük gözlem aşağıdadır:
+Tarayıcı duman testinde hiçbir gereksinimi bozan veya hata veren bir bulgu çıkmamıştır; 4 küçük gözlem aşağıdadır. **Durum (SCRUM-49): dördü de giderildi** — demo betiği gecikmiş görevi dünün tarihiyle oluşturur, `Tümünü okundu işaretle` ana sayfa kartını anında yeniler, çıkışta tek istek yapılır, İzleyici'ye `⚡ Hızlı görev` gösterilmez.
 
 1. **Demo veri son tarihi (`scripts/demo-seed.js` / `FR-04`):** Demo betiğindeki `^01.10` yılsız tarih kuralı nedeniyle Aralık ayında çalıştırıldığında gelecek yıla (`2027-10-01`) yuvarlanmaktadır; bu nedenle ilk açılışta gecikmiş demo görevi görünmemektedir (`Gecikmiş` durumu geçmiş tarihli görev oluşturularak ayrıca doğrulandı).
 2. **Ana sayfa bildirim kartı anlık yenileme (`FR-13`):** Üst çubuktaki bildirim menüsünden **Tümünü okundu işaretle** tıklandığında zil sayacı anında sıfırlanmakta (`7 → 0`), ancak `#/home` sayfasındaki `Son bildirimler` kartı sayfa yenilenene veya başka ekrana geçilene kadar eski okunmamış sayısını göstermektedir.
