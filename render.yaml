@@ -1,0 +1,18 @@
+# Render.com Blueprint yapılandırması (SCRUM-43)
+# Kullanım: Render Dashboard → New + → Blueprint → bu depoyu seçin.
+services:
+  - type: web
+    name: binary-1001
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: node -v
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: TZ
+        value: Europe/Istanbul
+      - key: AUTO_SEED_DEMO
+        value: "1"
