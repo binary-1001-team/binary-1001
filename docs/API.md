@@ -1,6 +1,6 @@
-# Binary 1001 — Kapsamlı API Dokümantasyonu
+# Binary 1001 — Kapsamlı API Dokümantasyonu (v3.0)
 
-Bu belge, Binary 1001 Proje Yönetim Uygulaması’nın (`server/app.js`, `server/db.js`, `server/reports.js`, `shared/parser.js`) sunduğu **58 HTTP REST ve SSE uç noktasını**, **PR #3 (oturum güvenliği)** ve **PR #4 (FR-09 alt görevler ve görev bağımlılıkları)** güncellemeleri dahil olmak üzere kimlik doğrulama ve oturum yaşam döngüsünü, rol tabanlı yetkilendirme matrisini, veritabanı ve JSON veri modellerini, doğrulama sınırlarını, hata yanıtlarını ve uçtan uca örnekleri tanımlar.
+Bu belge, Binary 1001 Proje Yönetim Uygulaması’nın (`server/app.js`, `server/db.js`, `server/reports.js`, `shared/parser.js`) sunduğu **59 HTTP REST ve SSE uç noktasını**, **PR #3 (oturum güvenliği)**, **PR #4 (FR-09 alt görevler ve görev bağımlılıkları)** ve **v3.0 canlı yayın / sağlık kontrolü (`GET /api/health`)** güncellemeleri dahil olmak üzere kimlik doğrulama ve oturum yaşam döngüsünü, rol tabanlı yetkilendirme matrisini, veritabanı ve JSON veri modellerini, doğrulama sınırlarını, hata yanıtlarını ve uçtan uca örnekleri tanımlar.
 
 ---
 
@@ -33,7 +33,7 @@ Bu belge, Binary 1001 Proje Yönetim Uygulaması’nın (`server/app.js`, `serve
 
 ## 1. Genel Kurallar ve Mimari
 
-- **Taban URL:** Varsayılan olarak `http://localhost:3000` (`PORT` ortam değişkeni ile değiştirilebilir).
+- **Taban URL:** Yerelde varsayılan olarak `http://localhost:3000` (`PORT` ortam değişkeni ile değiştirilebilir). Canlı demo ortamı: `https://binary-1001.onrender.com`.
 - **Sunucu Yapısı:** Harici framework olmadan Node.js yerleşik `node:http`, `node:sqlite` ve `node:crypto` modülleriyle çalışır. `/api/*` dışındaki `GET`/`HEAD` istekleri `public/` ve `/shared/` altındaki statik dosyaları sunar (`GET`/`HEAD` dışındaki statik istekler `405 İzin verilmeyen yöntem` döner).
 - **İstek Gövdesi (`Content-Type` ve Boyut Sınırı):**
   - Dosya yükleme (`POST /api/tasks/:id/attachments`) dışındaki tüm gövdeli `POST`, `PATCH`, `PUT` ve gövdeli `DELETE` isteklerinde `Content-Type: application/json` başlığı bulunmalıdır (aksi halde `415 İçerik türü application/json olmalı`).
@@ -95,7 +95,7 @@ sequenceDiagram
   - Eski sürümden (`SCHEMA_VERSION < 2`) açılan veritabanlarında `openDb()` önce 7 günden eski oturumları siler, ardından kalan düz metin oturum anahtarlarını yerinde `hashToken()` ile özetler; böylece aktif kullanıcıların oturumları bozulmaz. Geçiş yalnızca `user_version < 2` iken bir kez çalışır.
 - **Şifre Güvenliği:** Şifreler `crypto.scryptSync(pw, salt, 64)` ve kullanıcı başına 16 baytlık rastgele tuz (`salt`) ile `salt:hash` biçiminde saklanır. Giriş doğrulaması sabit zamanlı `crypto.timingSafeEqual` ile yapılır; e-posta bulunamadığında bile sahte özet (`DUMMY_HASH`) üzerinden karşılaştırma yapılarak zamanlama saldırıları (user enumeration) önlenir.
 - **İlk Kullanıcı Kuralı:** `users` tablosu boşken kayıt olan ilk kullanıcı otomatik olarak Sistem Yöneticisi (`is_admin = 1`) olur.
-- **Herkese Açık Uç Noktalar:** Yalnızca `POST /api/register`, `POST /api/login`, `POST /api/logout` ve `GET /api/me` oturum olmadan çağrılabilir (`{ public: true }`). Diğer tüm `/api/*` uç noktaları geçerli ve süresi dolmamış `sid` çerezi gerektirir (yoksa `401 Oturum açmanız gerekiyor`).
+- **Herkese Açık Uç Noktalar:** Yalnızca `POST /api/register`, `POST /api/login`, `POST /api/logout`, `GET /api/me` ve `GET /api/health` oturum olmadan çağrılabilir (`{ public: true }`). Diğer tüm `/api/*` uç noktaları geçerli ve süresi dolmamış `sid` çerezi gerektirir (yoksa `401 Oturum açmanız gerekiyor`).
 - **Giriş Hız Sınırı (Rate Limiting):** `POST /api/login` için `istemci_IP|e-posta` anahtarı bazında **60 saniyede en fazla 10 deneme** kabul edilir; aşıldığında `429 Çok fazla deneme. Bir dakika sonra tekrar deneyin.` döner.
 
 ---
@@ -299,6 +299,19 @@ Geçerli ve sunucu tarafındaki 7 günlük süresi dolmamış oturumdaki kullan�
 - **Yetki:** Herkese açık (`public`)
 - **Yanıt (`200`):** `Me` nesnesi (`{ id, name, email, handle, isAdmin }`).
 - **Hatalar:** `401` (`{ "error": "Oturum açın" }`) — çerez yoksa, oturum silinmişse, süresi (7 gün) dolmuşsa veya veritabanındaki hash doğrudan çerez olarak gönderilmişse.
+
+#### `GET /api/health`
+Sunucu ve SQLite veritabanı sağlık durumunu kontrol eder (`SELECT 1` sorgusu çalıştırır). Render (`render.yaml`) ve izleme araçlarının sağlık kontrolü (health check) için kullanılır.
+- **Yetki:** Herkese açık (`public` — oturum gerektirmez)
+- **Yanıt (`200`):**
+  ```json
+  {
+    "status": "ok",
+    "uptimeSec": 124,
+    "db": "ok",
+    "version": "2.0.0"
+  }
+  ```
 
 ---
 

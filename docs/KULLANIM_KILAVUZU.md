@@ -1,6 +1,11 @@
-# Binary 1001 — Kurulum ve Kullanım Kılavuzu
+# Binary 1001 — Kurulum ve Kullanım Kılavuzu (v3.0)
 
-Binary 1001, yazılım ekipleri için geliştirilmiş Jira benzeri bir proje yönetim uygulamasıdır. Harici `npm` paketi gerektirmez; Node.js’in yerleşik modülleri (`node:http`, `node:sqlite`, `node:crypto`) ile çalışır. Kanban panosu, **alt görevler ve görev bağımlılıkları (FR-09)**, **güçlendirilmiş oturum güvenliği (PR #3)**, Hızlı Komut Satırı (`Ctrl+K`), alan tabanlı Sorgu Dili, dosya ekleri, şablonlar, zaman takibi, Yönetici Panosu ve ilerleme raporlarını tek uygulamada sunar.
+Binary 1001, yazılım ekipleri için geliştirilmiş Jira benzeri bir proje yönetim uygulamasıdır. Harici `npm` paketi gerektirmez; Node.js’in yerleşik modülleri (`node:http`, `node:sqlite`, `node:crypto`) ile çalışır. Kanban panosu, **alt görevler ve görev bağımlılıkları (FR-09)**, **Odak Modu (FR-20)**, **güçlendirilmiş oturum güvenliği (PR #3)**, Hızlı Komut Satırı (`Ctrl+K`), alan tabanlı Sorgu Dili, dosya ekleri, şablonlar, zaman takibi, Yönetici Panosu, ilerleme raporları ve sağlık kontrolü (`GET /api/health`) özelliklerini tek uygulamada sunar.
+
+> **Canlı Demo Ortamı:**
+> - **Uygulama:** https://binary-1001.onrender.com
+> - **Sağlık Kontrolü:** https://binary-1001.onrender.com/api/health → `200 OK` (`status: ok`, `db: ok`)
+> - **Demo Hesapları (`AUTO_SEED_DEMO=1`):** `yonetici@demo.com`, `ayse@demo.com`, `mehmet@demo.com`, `veli@demo.com` (Şifre: `demo12345`)
 
 ---
 
@@ -29,7 +34,8 @@ Binary 1001, yazılım ekipleri için geliştirilmiş Jira benzeri bir proje yö
   - [2.10 Gelişmiş Arama ve Sorgu Dili](#210-gelişmiş-arama-ve-sorgu-dili)
   - [2.11 Yönetici Panosu ve İlerleme Raporları](#211-yönetici-panosu-ve-ilerleme-raporları)
   - [2.12 Bildirimler ve Değiştirilemez Aktivite Akışı](#212-bildirimler-ve-değiştirilemez-aktivite-akışı)
-  - [2.13 Klavye Kısayolları Özeti](#213-klavye-kısayolları-özeti)
+  - [2.13 Odak Modu (FR-20)](#213-odak-modu-fr-20)
+  - [2.14 Klavye Kısayolları Özeti](#214-klavye-kısayolları-özeti)
 
 ---
 
@@ -79,24 +85,28 @@ node -v
 
 ```text
 server/
-  index.js     Sunucu başlangıç noktası (PORT, DB_PATH, TZ okur)
-  app.js       HTTP yönlendirici, 58 API uç noktası, oturum güvenliği, yetki matrisi, SSE ve yedekleme
+  index.js     Sunucu başlangıç noktası (HOST, PORT, DB_PATH, TZ, AUTO_SEED_DEMO okur)
+  app.js       HTTP yönlendirici, 59 API uç noktası, oturum güvenliği, yetki matrisi, SSE ve yedekleme
   db.js        SQLite şeması (20 tablo, SCHEMA_VERSION = 3) ve otomatik sürüm geçişleri (v1 → v2 → v3)
   reports.js   Burndown, haftalık tamamlama ve ortalama süre hesaplayıcıları
 public/
   index.html   Tek sayfalık uygulama kabuğu
-  app.js       Ana arayüz, yönlendirme, Kanban panosu, alt görevler/bağımlılıklar, Ctrl+K, arama
+  app.js       Ana arayüz, yönlendirme, Kanban panosu, alt görevler/bağımlılıklar, Odak Modu, Ctrl+K, arama
   phase2.js    Faz 2 modülleri (ekler, şablonlar, sütunlar, ana sayfa, sayaç, grafikler)
   style.css    Uygulama stilleri
 shared/
   parser.js    Ön yüz ve arka uç tarafından ortak kullanılan komut + sorgu dili ayrıştırıcısı
+  ui-rules.js  Arayüz görünürlük ve oturum denetim kuralları
 scripts/
   demo-seed.js Örnek kullanıcılar, proje, görev, yorum ve ekleri yükleyen betik
+  demo-data.js Paylaşılan demo veri tanımları
 docs/
-  API.md, KULLANIM_KILAVUZU.md, OZELLIKLER.md, TEST-PLANI.md, DOD-VE-DEMO.md, TASARIM.md
+  API.md, KULLANIM_KILAVUZU.md, OZELLIKLER.md, TEST-PLANI.md, DOD-VE-DEMO.md,
+  TASARIM.md, DOGRULAMA-MATRISI.md, YEDEKLEME-VE-VERITABANI.md, screenshots/
 test/
-  parser.test.js, reports.test.js, api.test.js, api2.test.js,
-  auth-project.test.js, security.test.js, api3.test.js
+  parser.test.js, reports.test.js, api.test.js, api2.test.js, auth-project.test.js,
+  security.test.js, api3.test.js, backup.test.js, deploy.test.js, health.test.js, ui-rules.test.js
+render.yaml    Render.com Blueprint canlı yayın yapılandırması
 ```
 
 ```mermaid
@@ -115,9 +125,11 @@ flowchart LR
 
 | Değişken | Varsayılan | Açıklama |
 | --- | --- | --- |
+| `HOST` | `0.0.0.0` | Sunucunun bağlanacağı ağ arayüzü |
 | `PORT` | `3000` | Sunucunun dinleyeceği TCP portu |
 | `DB_PATH` | `data/app.db` | SQLite veritabanı dosyasının konumu (`:memory:` testler içindir) |
 | `TZ` | `Europe/Istanbul` | Günlük tarih sınırları, 24 saat kala bildirimleri ve yedek adları için saat dilimi |
+| `AUTO_SEED_DEMO` | `0` | `1` veya `true` yapıldığında ve veritabanı boşsa (`users = 0`) açılışta demo verisini otomatik yükler |
 | `BASE` | `http://localhost:3000` | Yalnızca `npm run demo` betiğinin bağlanacağı sunucu adresi |
 
 **Linux / macOS:**
@@ -162,7 +174,7 @@ Oluşturulan demo hesapları (tümünün şifresi **`demo12345`**):
 
 ## 1.6 Otomatik Testleri Çalıştırma
 
-Ayrıştırıcı, rapor hesaplamaları, oturum güvenliği, alt görev/bağımlılıklar ve tüm API kabul kriterlerini kapsayan **70 otomatik test** bulunur:
+Ayrıştırıcı, rapor hesaplamaları, oturum güvenliği, alt görev/bağımlılıklar, yedekleme, sağlık kontrolü, yayın yapılandırması ve tüm API kabul kriterlerini kapsayan **82 otomatik test** bulunur:
 
 ```bash
 npm test
@@ -177,6 +189,10 @@ npm test
 | `test/auth-project.test.js` | 7 | Kayıt, giriş, çıkış ve proje doğrulama sınır testleri |
 | `test/security.test.js` | 7 | **PR #3:** SHA-256 oturum özeti, sızdırılan özetin reddi, 7 günlük TTL, çoklu oturum çıkış izolasyonu, `v2` geçişi |
 | `test/api3.test.js` | 3 | **PR #4 (FR-09):** Alt görev CRUD ve sayaçlar, bağımlılık/engel/çevrim engeli, yetkiler ve kademeli silme |
+| `test/backup.test.js` | 2 | SQLite yedekleme (`VACUUM INTO`), geri yükleme bütünlüğü ve 14 günlük yedek döndürme |
+| `test/deploy.test.js` | 4 | `render.yaml`, `.node-version` ve `AUTO_SEED_DEMO` açılış tohumlama kuralları |
+| `test/health.test.js` | 2 | `GET /api/health` çerezsiz `200` yanıtı ve sağlık alanları |
+| `test/ui-rules.test.js` | 4 | İzleyici hızlı görev düğmesi görünürlüğü ve oturum denetim kuralları |
 
 Pull Request açmadan önce tüm testlerin yerelde çalıştırılması zorunludur (CI da aynı komutu çalıştırır).
 
@@ -444,7 +460,16 @@ atanan BOS AND olusturma >= 01.10.2026
 
 ---
 
-## 2.13 Klavye Kısayolları Özeti
+## 2.13 Odak Modu (FR-20)
+
+Tek bir göreve kesintisiz odaklanmak için görev detay penceresinin sağ üstündeki **🎯 Odak modu** düğmesine tıklayabilirsiniz:
+- **Tam Ekran Odak Görünümü:** Yalnızca görev anahtarı, başlık, açıklama, alt görevler (tamamlama/ekleme/silme) ve büyük zaman sayacı (Başlat / Durdur) ekranda kalır.
+- **Dikkat Dağıtıcıların Gizlenmesi:** Üst gezinme çubuğu, bildirim zili ve bilgi toast mesajları gizlenir (hata uyarıları görünür kalır); `Ctrl+K` hızlı komut satırı geçici olarak devre dışı bırakılır.
+- **Çıkış:** Sağ üstteki **Odaktan çık** düğmesine tıklayarak veya `Esc` tuşuna basarak görev detay penceresine dönebilirsiniz.
+
+---
+
+## 2.14 Klavye Kısayolları Özeti
 
 | Kısayol | Kapsam | İşlev |
 | --- | --- | --- |
