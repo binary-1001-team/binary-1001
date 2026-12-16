@@ -12,7 +12,7 @@ Bu belge, Binary 1001 Proje Yönetim Uygulaması’nın (`server/app.js`, `serve
 4. [Hata Biçimi ve HTTP Durum Kodları](#4-hata-biçimi-ve-http-durum-kodları)
 5. [Ortak Veri Modelleri ve Veritabanı Özeti](#5-ortak-veri-modelleri-ve-veritabanı-özeti)
 6. [Uç Noktalar (Endpoints)](#6-uç-noktalar-endpoints)
-   - [6.1 Kimlik Doğrulama (`/api/register`, `/api/login`, `/api/logout`, `/api/me`)](#61-kimlik-doğrulama)
+   - [6.1 Kimlik Doğrulama ve Sağlık Kontrolü (`/api/register`, `/api/login`, `/api/logout`, `/api/me`, `/api/health`)](#61-kimlik-doğrulama)
    - [6.2 Projeler ve Üyeler (`/api/projects`, `/members`)](#62-projeler-ve-üyeler)
    - [6.3 Etiketler (`/api/projects/:id/tags`)](#63-etiketler)
    - [6.4 Görevler, Alt Görevler, Bağımlılıklar ve Hızlı Komut Satırı (`/tasks`, `/subtasks`, `/dependencies`, `/quick`, `/move`)](#64-görevler-alt-görevler-bağımlılıklar-ve-hızlı-komut-satırı)
