@@ -307,3 +307,22 @@ table.data tbody tr:hover { background: var(--surface-2); }
 .viz-table table { margin-top: 6px; }
 #reports-box input[type=date] { width: auto; padding: 4px 8px; }
 #reports-box .row { gap: 8px; }
+
+/* Odak Modu (FR-20) */
+body.focus-mode #topbar, body.focus-mode .pop { display: none !important; }
+body.focus-mode .toast:not(.error) { display: none; }
+.overlay.focus-overlay { padding: 0; background: var(--bg); z-index: 60; align-items: stretch; }
+.focus-view { width: 100%; max-width: 860px; margin: 0 auto; padding: 20px 24px 72px; }
+.focus-bar { display: flex; align-items: center; gap: 10px; }
+.focus-main { margin-top: clamp(16px, 6vh, 56px); }
+.focus-title { font-size: clamp(26px, 4vw, 40px); line-height: 1.2; font-weight: 700; margin: 0 0 24px; overflow-wrap: anywhere; }
+.focus-timer { text-align: center; padding: 24px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 28px; }
+.focus-clock { font-size: clamp(44px, 9vw, 88px); font-weight: 700; line-height: 1.1; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.focus-clock.idle { color: var(--muted); }
+.focus-clock.running { color: var(--ok); }
+.focus-timer-note { color: var(--muted); margin: 6px 0 16px; }
+.focus-section { margin-bottom: 26px; }
+.focus-desc { white-space: pre-wrap; font-size: 17px; line-height: 1.65; overflow-wrap: anywhere; }
+.focus-subtask { display: flex; align-items: center; gap: 10px; padding: 9px 4px; font-size: 16px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.focus-subtask input { width: 18px; height: 18px; }
+.focus-subtask.done span { text-decoration: line-through; color: var(--muted); }
