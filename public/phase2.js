@@ -182,6 +182,36 @@ export function createPhase2(ctx) {
   }
 
   // ================================================================ zaman takibi bölümü (FR-18)
+  /** Sayacı başlat/durdur düğmesi (görev penceresi ve Odak Modu ortak kullanır) */
+  function timerButton({ task, mine, w, done, showClock = true }) {
+    if (mine) {
+      return h('button', { class: 'btn', onclick: async () => {
+        try { await api('POST', `/api/tasks/${task.id}/timer/stop`, {}); await done(); } catch (e) { toast(e.message, 'error'); }
+      } }, '■ Durdur', showClock ? [' ', h('b', { class: 'mono', 'data-live-start': mine.startedAt }, fmtClock(Math.floor((Date.now() - mine.startedAt) / 1000)))] : null);
+    }
+    if (!w) return null;
+    return h('button', { class: 'btn primary', onclick: async () => {
+      try { await api('POST', `/api/tasks/${task.id}/timer/start`, {}); await done(); } catch (e) {
+        if (e.data?.code === 'timer_running' && confirm(`${e.data.running.key} görevinde çalışan bir sayacınız var.\nAynı anda yalnızca bir sayaç çalışabilir. O sayacı durdurup bu görevde başlatılsın mı?`)) {
+          try { await api('POST', `/api/tasks/${task.id}/timer/start`, { switch: true }); await done(); } catch (e2) { toast(e2.message, 'error'); }
+        } else if (e.data?.code !== 'timer_running') toast(e.message, 'error');
+      }
+    } }, '▶ Sayacı başlat');
+  }
+
+  /** Odak Modu (FR-20): büyük sayaç + başlat/durdur */
+  function focusTimer({ detail, w, refresh }) {
+    const { task, timeEntries } = detail;
+    const mine = timeEntries.find((e) => e.running && e.user.id === state.me.id);
+    const done = async () => { await refresh(); state.view?.refresh?.(); loadTimer(); };
+    return h('div', { class: 'focus-timer', 'aria-label': 'Zaman sayacı' },
+      mine
+        ? h('div', { class: 'focus-clock mono running', role: 'timer', 'data-live-start': mine.startedAt }, fmtClock(Math.floor((Date.now() - mine.startedAt) / 1000)))
+        : h('div', { class: 'focus-clock mono idle', role: 'timer' }, fmtClock(task.spentSec)),
+      h('div', { class: 'focus-timer-note' }, (mine ? 'Sayaç çalışıyor' : task.spentSec ? 'Bu göreve harcanan toplam süre' : 'Henüz süre kaydedilmedi') + (task.estimateMin != null ? ` · Tahmini ${fmtMin(task.estimateMin)}` : '')),
+      timerButton({ task, mine, w, done, showClock: false }));
+  }
+
   function timeSection({ detail, w, refresh }) {
     const { task, timeEntries } = detail;
     const manager = state.proj?.can.deleteAnyTask;
@@ -192,17 +222,7 @@ export function createPhase2(ctx) {
     const pct = task.estimateMin ? Math.min(100, Math.round((task.spentSec / (task.estimateMin * 60)) * 100)) : 0;
     const done = async () => { await refresh(); state.view?.refresh?.(); loadTimer(); };
 
-    const startStop = mine
-      ? h('button', { class: 'btn', onclick: async () => {
-          try { await api('POST', `/api/tasks/${task.id}/timer/stop`, {}); await done(); } catch (e) { toast(e.message, 'error'); }
-        } }, '■ Durdur ', h('b', { class: 'mono', 'data-live-start': mine.startedAt }, fmtClock(Math.floor((Date.now() - mine.startedAt) / 1000))))
-      : w ? h('button', { class: 'btn primary', onclick: async () => {
-          try { await api('POST', `/api/tasks/${task.id}/timer/start`, {}); await done(); } catch (e) {
-            if (e.data?.code === 'timer_running' && confirm(`${e.data.running.key} görevinde çalışan bir sayacınız var.\nAynı anda yalnızca bir sayaç çalışabilir. O sayacı durdurup bu görevde başlatılsın mı?`)) {
-              try { await api('POST', `/api/tasks/${task.id}/timer/start`, { switch: true }); await done(); } catch (e2) { toast(e2.message, 'error'); }
-            } else if (e.data?.code !== 'timer_running') toast(e.message, 'error');
-          }
-        } }, '▶ Sayacı başlat') : null;
+    const startStop = timerButton({ task, mine, w, done });
 
     const dur = h('input', { type: 'text', placeholder: 'örn. 1s30d, 45d, 2s', 'aria-label': 'Süre' });
     const date = h('input', { type: 'date', value: todayISO(), max: todayISO(), 'aria-label': 'Tarih' });
@@ -706,5 +726,5 @@ export function createPhase2(ctx) {
     await load();
   }
 
-  return { loadTimer, timerChip, cardBadges, attachmentsSection, timeSection, uploadMany, saveAsTemplate, openTemplateForm, renderTemplates, openColumnsEditor, renderHome, renderReports, fmtMin, parseDur };
+  return { loadTimer, timerChip, focusTimer, cardBadges, attachmentsSection, timeSection, uploadMany, saveAsTemplate, openTemplateForm, renderTemplates, openColumnsEditor, renderHome, renderReports, fmtMin, parseDur };
 }

@@ -1,0 +1,27 @@
+# İsteğe bağlı: PostgreSQL'i bilgisayara kurmak yerine Docker ile çalıştırmak için.
+#   copy .env.example .env   (macOS/Linux: cp) ve .env içindeki şifreyi değiştirin
+#   docker compose up -d
+# İlk açılışta migrations/ ve seed/ klasöründeki dosyalar sırayla otomatik çalışır.
+# Sıfırlamak için: docker compose down -v  &&  docker compose up -d
+services:
+  db:
+    image: postgres:18
+    container_name: binary1001-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-binary1001}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      # Şifre koda yazılmaz; bu klasördeki .env dosyasından okunur (.env git'e girmez)
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env dosyasinda POSTGRES_PASSWORD tanimlayin}
+      # Yerel kurulumla aynı dil ayarı (Türkçe collation'daki I/ı sorununu önler)
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --locale=C.UTF-8"
+    ports:
+      - "5432:5432"
+    volumes:
+      # PostgreSQL 18 imajında veri klasörü /var/lib/postgresql altındadır
+      - pgdata:/var/lib/postgresql
+      - ./migrations/001_temel_tablolar.sql:/docker-entrypoint-initdb.d/01.sql:ro
+      - ./migrations/002_sprint_epic_bagimlilik.sql:/docker-entrypoint-initdb.d/02.sql:ro
+      - ./migrations/003_ingilizce_degerler_oturum_arama.sql:/docker-entrypoint-initdb.d/03.sql:ro
+      - ./seed/demo_veri.sql:/docker-entrypoint-initdb.d/04.sql:ro
+volumes:
+  pgdata:

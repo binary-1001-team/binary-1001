@@ -1,0 +1,15 @@
+{
+  "name": "binary1001-drizzle-schema",
+  "private": true,
+  "description": "schema.ts'i veritabanından üretir (drizzle-kit pull). generate/push KULLANILMAZ.",
+  "scripts": {
+    "pull": "drizzle-kit pull && node fix-schema.mjs",
+    "check": "tsc --noEmit --strict --skipLibCheck --module nodenext --moduleResolution nodenext --target es2022 schema.ts relations.ts"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.11",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  }
+}

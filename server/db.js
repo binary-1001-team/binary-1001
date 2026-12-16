@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users(
@@ -57,6 +58,24 @@ CREATE TABLE IF NOT EXISTS tasks(
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_column ON tasks(column_id);
+CREATE TABLE IF NOT EXISTS subtasks(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  is_completed INTEGER NOT NULL DEFAULT 0 CHECK(is_completed IN (0,1)),
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_subtasks_task ON subtasks(task_id, position, id);
+CREATE TABLE IF NOT EXISTS task_dependencies(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  depends_on_task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  UNIQUE(task_id, depends_on_task_id),
+  CHECK(task_id != depends_on_task_id)
+);
+CREATE INDEX IF NOT EXISTS idx_task_dependencies_depends_on ON task_dependencies(depends_on_task_id);
 CREATE TABLE IF NOT EXISTS tags(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -206,7 +225,19 @@ function backfillEvents(db) {
   }
 }
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 3;
+
+// Oturum anahtarı: tarayıcıdaki çerezde ham değer, veritabanında yalnızca SHA-256 özeti durur.
+// Veritabanı dosyası sızsa bile içindeki değerlerle oturum açılamaz.
+export const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;
+export const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+
+// v2: var olan düz metin oturum anahtarlarını yerinde hash'ler (açık oturumlar bozulmaz) ve 7 günden eskileri siler.
+function migrateSessionsToHash(db) {
+  db.prepare('DELETE FROM sessions WHERE created_at < ?').run(Date.now() - SESSION_TTL_MS);
+  const upd = db.prepare('UPDATE sessions SET token=? WHERE token=?');
+  for (const { token } of db.prepare('SELECT token FROM sessions').all()) upd.run(hashToken(token), token);
+}
 
 export function openDb(path) {
   const db = new DatabaseSync(path);
@@ -219,12 +250,27 @@ export function openDb(path) {
     db.exec('BEGIN');
     try {
       backfillEvents(db);
-      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      db.exec('PRAGMA user_version = 1');
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;
     }
+  }
+  if (v < 2) {
+    db.exec('BEGIN');
+    try {
+      migrateSessionsToHash(db);
+      db.exec('PRAGMA user_version = 2');
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  if (v < SCHEMA_VERSION) {
+    // v3: FR-09 alt görevler (subtasks) ve bağımlılıklar (task_dependencies) tabloları yukarıda oluşturuldu
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }
   return db;
 }

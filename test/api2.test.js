@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp, MAX_UPLOAD } from '../server/app.js';
-import { openDb } from '../server/db.js';
+import { openDb, SCHEMA_VERSION } from '../server/db.js';
 
 let app;
 let base;
@@ -531,7 +531,7 @@ test('Faz 1 → Faz 2 veritabanı geçişi: eski görevler için geçmiş geriye
   db.exec('DELETE FROM task_events; PRAGMA user_version = 0;'); // Faz 1 görünümü
   db.close();
   const migrated = openDb(file); // yeniden açılınca geçiş çalışır
-  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   const rows = migrated.prepare('SELECT task_id, type, to_kind FROM task_events ORDER BY id').all().map((r) => `${r.task_id}:${r.type}:${r.to_kind}`);
   assert.deepEqual(rows, ['1:created:todo', '2:created:todo', '2:moved:progress', '2:moved:done', '3:created:todo', '3:moved:progress', '3:moved:qa']);
   migrated.close();

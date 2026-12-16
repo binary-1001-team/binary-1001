@@ -1,4 +1,4 @@
-# Proje Yönetim Uygulaması — Faz 1 + Faz 2
+# Proje Yönetim Uygulaması — Faz 1 + Faz 2 + FR-09
 
 Yazılım Gereksinim Raporu'ndaki **12 "Must"** (FR-01…06, 10, 12…16) ve **6 "Should"** gereksinim (FR-07, 08, 11, 17, 18, 19)
 ile 7 fonksiyonel olmayan gereksinimin karşılığı çalışır durumda. Jira benzeri; iki özgünlük noktası: **Hızlı Komut Satırı** ve **Sorgu Dili**, aynı ayrıştırıcıyı paylaşır.
@@ -10,7 +10,7 @@ Gerekli: **Node.js 22.13+** (başka bağımlılık yok; SQLite Node'un içinde).
 ```bash
 npm start                # http://localhost:3000
 npm run demo             # (isteğe bağlı) başka terminalde örnek veri yükler
-npm test                 # 53 test: ayrıştırıcı, rapor hesapları, tüm API kabul kriterleri
+npm test                 # 78 test: parser, reports, api, api2, api3, auth-project, security, ui-rules ve diğerleri
 ```
 
 **Faz 1'den yükseltme:** yeni sürümü ayrı klasöre açın, eski klasördeki `data` klasörünü yenisinin içine kopyalayın ve `npm start`
@@ -26,7 +26,7 @@ diğer kullanıcılar proje içinde Proje Yöneticisi, Takım Üyesi veya İzley
 
 | Gereksinim | Karşılık |
 |---|---|
-| FR-01 Kayıt/giriş | e-posta+şifre (scrypt hash), ≥8 karakter, tekrar eden e-posta engeli, genel hata mesajı |
+| FR-01 Kayıt/giriş | e-posta+şifre (scrypt hash), ≥8 karakter, tekrar eden e-posta engeli, genel hata mesajı; oturum anahtarı veritabanında yalnızca SHA-256 özeti olarak saklanır, oturum 7 gün geçerlidir (süre sunucuda da denetlenir), çıkışta oturum silinir |
 | FR-02/03 Proje, roller | proje kodu (`WEB-12` numaralama), üye davet, rol atama, yetki matrisi **sunucuda** zorlanır (403), arayüzde gizlenir, rol değişikliği aktiviteye yazılır |
 | FR-04 Görev kartı | yalnızca başlık zorunlu; gecikmiş görevler işaretli |
 | FR-05 Etiketler | renkli, çoklu, tek tıkla filtre / filtreyi kaldır; renk yanında ad |
@@ -49,7 +49,15 @@ diğer kullanıcılar proje içinde Proje Yöneticisi, Takım Üyesi veya İzley
 | FR-18 Zaman takibi | göreve sayaç (kullanıcı başına tek sayaç; ikincisi başlatılırsa sorar, üst çubukta çalışan sayaç görünür) veya elle süre (`1s30d`, `45d`, `2s`); harcanan/tahmini kartta ve pano iş yükünde, aşılınca uyarı |
 | FR-19 Raporlar | Yönetici Panosu altında: burndown, haftalık tamamlanan görev sayısı, ortalama tamamlanma süresi; tarih aralığı seçilir, her grafiğin tablo karşılığı vardır |
 
-Faz 3 (alt görevler/bağımlılıklar, odak modu, sürüm yönetimi, Git/PR) henüz yok; FR-23 kapsam dışı.
+### Faz 3 — FR-09
+
+| Gereksinim | Karşılık |
+|---|---|
+| FR-09 Alt görevler ve bağımlılıklar | Görev penceresinden alt görev ekleme/tamamlama/silme; kartta tamamlanan/toplam sayacı. Aynı projedeki görevler arasında "beklediği görev" bağı kurma; henüz tamamlanmayan bağımlılık kartı engelli gösterir. Kendine bağımlılık, yinelenen bağ ve döngüsel bağımlılık engellenir. |
+
+| FR-20 Odak Modu | Görev penceresinde **🎯 Odak modu** düğmesi: tam ekranda yalnızca görev başlığı, açıklama, alt görevler ve büyük zaman sayacı (başlat/durdur) görünür. Üst çubuk, bildirim zili ve bilgi bildirimleri gizlenir (hata uyarıları görünür kalır), Ctrl+K kapalıdır. `Esc` ya da **Odaktan çık** ile görev penceresine dönülür. |
+
+Sürüm yönetimi sonraki fazlardadır; FR-23 kapsam dışı.
 
 ## Faz 2 karar notları
 
@@ -59,6 +67,13 @@ Faz 3 (alt görevler/bağımlılıklar, odak modu, sürüm yönetimi, Git/PR) he
 - Yüklenen dosyalar diskte `data/uploads` altında rastgele adla durur; yalnızca görsel türleri sayfada gösterilir, SVG/HTML dahil diğerleri indirmeye zorlanır (güvenlik).
 - Şablon adı harf/rakam/`_`/`-` olabilir, yalnızca rakamdan oluşamaz; `bug` ayrılmıştır. Yeni sütunlar ilk "Tamamlanan" sütunundan önce eklenir.
 - Zaman kaydı en fazla 24 saat/kayıt; ileri tarihli kayıt girilemez.
+
+## Oturum güvenliği
+
+- Giriş yapınca tarayıcıya rastgele 64 karakterlik ham anahtar `sid` çerezi olarak verilir (HttpOnly, SameSite=Lax). Veritabanındaki `sessions.token` sütununa ham değer değil SHA-256 özeti yazılır; her istekte çerezdeki değer özetlenip öyle aranır. Veritabanı dosyası sızsa bile içindeki değerle oturum açılamaz.
+- Oturum 7 gün geçerlidir. Süre yalnızca çerezde değil sunucuda da denetlenir (`created_at`); süresi dolan oturumlar her girişte silinir.
+- Çıkış yapınca o oturumun kaydı silinir, eski anahtar 401 döner. Aynı kullanıcının diğer cihazlardaki oturumları açık kalır.
+- Veritabanı sürümü 2'ye geçerken var olan oturumlar yerinde özetlenir (kullanıcılar çıkış yapmaz) ve 7 günden eskileri silinir. Tablo yapısı değişmez, yalnızca sütundaki değerin türü değişir.
 
 ## Karar notları (rapor net değildi)
 
@@ -76,5 +91,5 @@ server/            db.js (şema), app.js (API, yetki, SSE), index.js
 public/            tek sayfalık arayüz (bağımlılıksız, ES modülleri)
 server/reports.js  burndown / haftalık / ortalama süre hesapları (saf fonksiyonlar)
 public/phase2.js   Faz 2 arayüzü (ek, şablon, sütun, ana sayfa, zaman, grafikler)
-test/              parser, reports, api, api2 testleri
+test/              parser, reports, api, api2, api3, auth-project, security testleri
 ```
