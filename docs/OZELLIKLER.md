@@ -10,7 +10,7 @@ Gerekli: **Node.js 22.13+** (başka bağımlılık yok; SQLite Node'un içinde).
 ```bash
 npm start                # http://localhost:3000
 npm run demo             # (isteğe bağlı) başka terminalde örnek veri yükler
-npm test                 # 70 test: parser, reports, api, api2, api3, auth-project, security
+npm test                 # 78 test: parser, reports, api, api2, api3, auth-project, security, ui-rules ve diğerleri
 ```
 
 **Faz 1'den yükseltme:** yeni sürümü ayrı klasöre açın, eski klasördeki `data` klasörünü yenisinin içine kopyalayın ve `npm start`
@@ -55,7 +55,9 @@ diğer kullanıcılar proje içinde Proje Yöneticisi, Takım Üyesi veya İzley
 |---|---|
 | FR-09 Alt görevler ve bağımlılıklar | Görev penceresinden alt görev ekleme/tamamlama/silme; kartta tamamlanan/toplam sayacı. Aynı projedeki görevler arasında "beklediği görev" bağı kurma; henüz tamamlanmayan bağımlılık kartı engelli gösterir. Kendine bağımlılık, yinelenen bağ ve döngüsel bağımlılık engellenir. |
 
-Odak modu ve sürüm yönetimi sonraki fazlardadır; FR-23 kapsam dışı.
+| FR-20 Odak Modu | Görev penceresinde **🎯 Odak modu** düğmesi: tam ekranda yalnızca görev başlığı, açıklama, alt görevler ve büyük zaman sayacı (başlat/durdur) görünür. Üst çubuk, bildirim zili ve bilgi bildirimleri gizlenir (hata uyarıları görünür kalır), Ctrl+K kapalıdır. `Esc` ya da **Odaktan çık** ile görev penceresine dönülür. |
+
+Sürüm yönetimi sonraki fazlardadır; FR-23 kapsam dışı.
 
 ## Faz 2 karar notları
 

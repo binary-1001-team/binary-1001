@@ -2,6 +2,7 @@ import {
   parseCommand, compileQuery, QueryError, parseEstimate, formatEstimate, formatDateTR,
   PRIORITIES, PRIORITY_LABEL, FIELD_NAMES, norm,
 } from '/shared/parser.js';
+import { canShowQuickTask, needsSessionCheck } from '/shared/ui-rules.js';
 import { createPhase2 } from '/phase2.js';
 
 // ====================================================================== yardımcılar
@@ -32,16 +33,12 @@ Element.prototype.replaceChildren = function (...kids) {
   return _replaceChildren.apply(this, kids.flat(Infinity).filter((k) => k != null && k !== false));
 };
 
-const state = { me: null, projects: [], proj: null, tasks: [], filterTag: null, notif: { unread: 0, items: [] }, view: null, modal: null, stream: null, streamKey: null };
+const state = { me: null, anon: false, projectsLoaded: false, focus: false, projects: [], proj: null, tasks: [], filterTag: null, notif: { unread: 0, items: [] }, view: null, modal: null, stream: null, streamKey: null };
 
 async function api(method, url, body) {
   const res = await fetch(url, { method, headers: body !== undefined ? { 'Content-Type': 'application/json' } : {}, body: body !== undefined ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && state.me && url !== '/api/me') {
-    state.me = null;
-    location.hash = '#/login';
-    renderRoute();
-  }
+  if (res.status === 401 && state.me && url !== '/api/me') goLogin();
   if (!res.ok) {
     const e = new Error(data.error || 'Beklenmeyen hata');
     e.status = res.status;
@@ -163,13 +160,14 @@ async function loadNotifications() {
 function drawNotifPop() {
   const pop = $('#notif-pop');
   pop.replaceChildren(
-    h('h4', {}, 'Bildirimler', h('button', { class: 'btn sm', onclick: async () => { await api('POST', '/api/notifications/read-all', {}); loadNotifications(); } }, 'Tümünü okundu işaretle')),
+    h('h4', {}, 'Bildirimler', h('button', { class: 'btn sm', onclick: async () => { await api('POST', '/api/notifications/read-all', {}); await loadNotifications(); state.view?.onNotify?.(); } }, 'Tümünü okundu işaretle')),
     state.notif.items.length
       ? state.notif.items.map((n) =>
           h('div', { class: 'notif ' + (n.read ? 'read' : 'unread'), onclick: async () => {
             await api('POST', `/api/notifications/${n.id}/read`, {});
             pop.remove();
             loadNotifications();
+            state.view?.onNotify?.();
             if (n.projectId && n.taskId) {
               const target = `#/p/${n.projectId}/board?task=${n.taskId}`;
               if (location.hash === target) openTask(n.taskId);
@@ -211,10 +209,19 @@ function updateTopbar() {
     state.proj ? h('span', { class: 'crumb' }, '/ ', h('b', {}, state.proj.project.name), ' ', h('span', { class: 'code-pill' }, state.proj.project.code)) : null,
     h('span', { class: 'spacer' }),
     h('span', { id: 'timer-slot' }, P2.timerChip()),
-    h('button', { class: 'btn', onclick: () => openPalette(), title: 'Hızlı görev oluştur' }, '⚡ Hızlı görev ', h('kbd', {}, 'Ctrl K')),
+    canShowQuickTask({ me: state.me, proj: state.proj, projects: state.projects }) ? h('button', { class: 'btn', id: 'quick-task-btn', onclick: () => openPalette(), title: 'Hızlı görev oluştur' }, '⚡ Hızlı görev ', h('kbd', {}, 'Ctrl K')) : null,
     bell,
     h('div', { class: 'row' }, avatar(state.me, 'lg'), h('div', { style: { lineHeight: 1.2 } }, h('div', { style: { fontWeight: 600 } }, state.me.name), h('div', { class: 'muted', style: { fontSize: '11.5px' } }, state.me.isAdmin ? 'Yönetici' : '@' + state.me.handle))),
-    h('button', { class: 'btn', onclick: async () => { await api('POST', '/api/logout', {}); state.me = null; state.proj = null; state.stream?.close(); state.stream = state.streamKey = null; location.hash = '#/login'; renderRoute(); } }, 'Çıkış'));
+    h('button', { class: 'btn', onclick: async () => { await api('POST', '/api/logout', {}); goLogin(); } }, 'Çıkış'));
+}
+// Oturum kapandığında tek seferde giriş ekranına git. Hash değişince hashchange zaten renderRoute'u
+// çalıştırır; ikinci bir çağrı (ve ikinci GET /api/me → 401) gerekmez (FR-01).
+function goLogin() {
+  state.me = null; state.anon = true; state.proj = null; state.projects = []; state.projectsLoaded = false; state.focus = false;
+  document.body.classList.remove('focus-mode');
+  closeModal();
+  state.stream?.close(); state.stream = state.streamKey = null;
+  if (location.hash === '#/login') renderRoute(); else location.hash = '#/login';
 }
 document.addEventListener('click', () => $('#notif-pop')?.remove());
 
@@ -232,6 +239,7 @@ function renderAuth() {
       err.textContent = '';
       try {
         state.me = await api('POST', mode === 'login' ? '/api/login' : '/api/register', { name: name.value, email: email.value, password: pw.value });
+        state.anon = false;
         location.hash = '#/home';
         renderRoute();
       } catch (ex) { err.textContent = ex.message; }
@@ -262,6 +270,8 @@ async function renderProjects() {
   const main = $('#main');
   main.replaceChildren(h('div', { class: 'loading' }, 'Yükleniyor…'));
   state.projects = await api('GET', '/api/projects');
+  state.projectsLoaded = true;
+  updateTopbar();
   const create = state.me.isAdmin ? h('div', { class: 'panel', style: { marginBottom: '18px' } }, h('h3', {}, 'Yeni proje'), (() => {
     const name = h('input', { type: 'text', placeholder: 'Proje adı (örn. Web Sitesi)' });
     const code = h('input', { type: 'text', placeholder: 'Kısa kod (örn. WEB)', maxlength: 10, style: { textTransform: 'uppercase' } });
@@ -409,7 +419,7 @@ async function openTask(id) {
   closeModal();
   let detail;
   try { detail = await api('GET', '/api/tasks/' + id); } catch (e) { return toast(e.message, 'error'); }
-  const overlay = h('div', { class: 'overlay', id: 'task-modal', onmousedown: (e) => { if (e.target === overlay) closeModal(); } });
+  const overlay = h('div', { class: 'overlay', id: 'task-modal', onmousedown: (e) => { if (e.target === overlay && !state.focus) closeModal(); } });
   document.body.append(overlay);
   let dependencyCandidates = [];
   overlay.addEventListener('paste', (e) => {
@@ -425,6 +435,8 @@ async function openTask(id) {
     const patch = async (body) => {
       try { await api('PATCH', '/api/tasks/' + t.id, body); await refresh(); state.view?.refresh?.(); } catch (e) { toast(e.message, 'error'); await refresh(); }
     };
+    if (state.focus) return drawFocus(t, w);
+    overlay.className = 'overlay';
     const title = h('input', { class: 'title-input', type: 'text', value: t.title, disabled: !w, onchange: (e) => patch({ title: e.target.value }) });
     const status = h('select', { disabled: !w, onchange: async (e) => { try { await api('POST', `/api/tasks/${t.id}/move`, { columnId: +e.target.value }); await refresh(); state.view?.refresh?.(); } catch (ex) { toast(ex.message, 'error'); } } },
       meta.columns.map((c) => h('option', { value: c.id, selected: c.id === t.column.id }, c.name)));
@@ -517,6 +529,7 @@ async function openTask(id) {
 
     overlay.replaceChildren(h('div', { class: 'modal', role: 'dialog', 'aria-label': t.key },
       h('div', { class: 'modal-head' }, h('span', { class: 'key' }, t.key), t.overdue ? h('span', { class: 'pill-over' }, 'Gecikmiş') : null, t.isBlocked ? h('span', { class: 'pill-blocked' }, '⏳ Engelli') : null, h('span', { class: 'spacer' }),
+        h('button', { class: 'btn sm', id: 'focus-btn', title: 'Dikkat dağıtıcıları gizle, yalnızca bu göreve odaklan', onclick: enterFocus }, '🎯 Odak modu'),
         canDelete ? h('button', { class: 'btn sm danger', onclick: async () => { if (confirm(`${t.key} silinsin mi?`)) { await api('DELETE', '/api/tasks/' + t.id); closeModal(); state.view?.refresh?.(); toast('Görev silindi'); } } }, 'Sil') : null,
         h('button', { class: 'btn sm', onclick: closeModal, 'aria-label': 'Kapat' }, '✕')),
       h('div', { style: { padding: '0 20px' } }, title),
@@ -547,7 +560,44 @@ async function openTask(id) {
   const refresh = async () => {
     try { detail = await api('GET', '/api/tasks/' + id); draw(); } catch { closeModal(); }
   };
-  state.modal = { id, refresh: async () => { const keep = document.activeElement; if (keep && overlay.contains(keep) && /INPUT|TEXTAREA|SELECT/.test(keep.tagName)) return; await refresh(); } };
+
+  // ---- Odak Modu (FR-20): tam ekran; yalnızca başlık, açıklama, alt görevler ve zaman sayacı
+  const enterFocus = () => {
+    state.focus = true;
+    document.body.classList.add('focus-mode');
+    $('#notif-pop')?.remove();
+    draw();
+    $('#focus-exit')?.focus();
+  };
+  const exitFocus = () => {
+    state.focus = false;
+    document.body.classList.remove('focus-mode');
+    draw();
+    $('#focus-btn')?.focus();
+  };
+  const drawFocus = (t, w) => {
+    overlay.className = 'overlay focus-overlay';
+    const toggle = async (st, checked) => {
+      try { await api('PATCH', `/api/subtasks/${st.id}`, { isCompleted: checked }); await refresh(); state.view?.refresh?.(); } catch (e) { toast(e.message, 'error'); await refresh(); }
+    };
+    overlay.replaceChildren(h('div', { class: 'focus-view', role: 'dialog', 'aria-label': `Odak Modu · ${t.key}` },
+      h('div', { class: 'focus-bar' },
+        h('span', { class: 'key' }, t.key), h('span', { class: 'muted' }, 'Odak Modu'), h('span', { class: 'spacer' }),
+        h('button', { class: 'btn', id: 'focus-exit', onclick: exitFocus, 'aria-label': 'Odaktan çık' }, 'Odaktan çık ', h('kbd', {}, 'Esc'))),
+      h('div', { class: 'focus-main' },
+        h('h1', { class: 'focus-title' }, t.title),
+        P2.focusTimer({ detail, w, refresh }),
+        h('div', { class: 'focus-section' },
+          h('div', { class: 'section-title' }, 'Açıklama'),
+          t.description ? h('div', { class: 'focus-desc' }, t.description) : h('div', { class: 'muted' }, 'Açıklama eklenmemiş.')),
+        h('div', { class: 'focus-section' },
+          h('div', { class: 'section-title' }, `Alt görevler (${t.subtaskCompleted}/${t.subtaskTotal})`),
+          detail.subtasks.length
+            ? detail.subtasks.map((st) => h('label', { class: 'focus-subtask' + (st.isCompleted ? ' done' : '') },
+                h('input', { type: 'checkbox', checked: st.isCompleted, disabled: !w, onchange: (e) => toggle(st, e.target.checked) }), h('span', {}, st.title)))
+            : h('div', { class: 'muted' }, 'Alt görev yok.')))));
+  };
+  state.modal = { id, exitFocus: () => { if (!state.focus) return false; exitFocus(); return true; }, refresh: async () => { const keep = document.activeElement; if (keep && overlay.contains(keep) && /INPUT|TEXTAREA|SELECT/.test(keep.tagName)) return; await refresh(); } };
   if (!state.proj || state.proj.project.id !== detail.task.projectId) state.proj = await api('GET', '/api/projects/' + detail.task.projectId);
   dependencyCandidates = await api('GET', `/api/projects/${detail.task.projectId}/tasks`);
   draw();
@@ -578,12 +628,14 @@ function renderMentions(text) {
 function closeModal() {
   $('#task-modal')?.remove();
   state.modal = null;
+  state.focus = false;
+  document.body.classList.remove('focus-mode');
   if (location.hash.includes('task=')) history.replaceState(null, '', location.hash.replace(/[?&]task=\d+/, '').replace(/\?$/, ''));
 }
 
 // ---------------------------------------------------------------------- hızlı komut satırı (FR-06)
 async function openPalette() {
-  if ($('#palette-overlay')) return;
+  if ($('#palette-overlay') || state.focus) return;
   if (!state.me) return;
   let pid = state.proj?.project.id || null;
   if (!pid) {
@@ -668,7 +720,7 @@ async function openPalette() {
 }
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
-  else if (e.key === 'Escape' && !$('#palette-overlay')) closeModal();
+  else if (e.key === 'Escape' && !$('#palette-overlay')) { if (!state.modal?.exitFocus?.()) closeModal(); } // Odak Modu açıksa Esc önce ondan çıkar
 });
 
 // ---------------------------------------------------------------------- arama ve sorgu dili (FR-15)
@@ -862,11 +914,15 @@ async function renderRoute() {
   const [pathPart, qs] = hash.split('?');
   const parts = pathPart.split('/').filter(Boolean);
   const params = new URLSearchParams(qs || '');
-  if (!state.me) {
+  if (needsSessionCheck(state)) {
     try { state.me = await api('GET', '/api/me'); } catch { state.me = null; }
+    if (!state.me) state.anon = true;
   }
   if (!state.me) { state.stream?.close(); state.stream = state.streamKey = null; return renderAuth(); }
   if (parts[0] === 'login') { location.hash = '#/home'; return; }
+  if (!state.projectsLoaded) { // "Hızlı görev" düğmesinin görünürlüğü proje rolüne bağlı (FR-03)
+    try { state.projects = await api('GET', '/api/projects'); state.projectsLoaded = true; } catch { /* sessiz */ }
+  }
   renderShell();
   loadNotifications();
   P2.loadTimer();

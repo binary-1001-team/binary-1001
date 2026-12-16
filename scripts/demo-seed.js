@@ -1,6 +1,7 @@
 // Çalışan sunucuya örnek kullanıcı, proje ve görevler ekler:  npm start  →  başka terminalde  npm run demo
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { demoCommands } from './demo-data.js';
 
 export async function seedDemo(base = process.env.BASE || 'http://localhost:3000', { silent = false } = {}) {
   function client() {
@@ -35,14 +36,7 @@ export async function seedDemo(base = process.env.BASE || 'http://localhost:3000
   await c[0]('POST', `/api/projects/${p.id}/members`, { email: 'mehmet@demo.com', role: 'proje_yoneticisi' });
   await c[0]('POST', `/api/projects/${p.id}/members`, { email: 'veli@demo.com', role: 'izleyici' });
 
-  const cmds = [
-    'Login sayfası mobilde çöküyor @ayse #bug #frontend !yuksek ^yarin ~4s',
-    'Haftalık sprint sunumu @mehmet ^cuma !orta ~2s',
-    'API dokümantasyonunu güncelle #backend !dusuk',
-    'Ödeme ekranı hata veriyor @ayse #bug !acil ^01.10 ~6s',
-    'Ana sayfa tasarımı @mehmet #frontend !orta ^+5 ~8s',
-    'Veritabanı yedekleme betiği #backend @ayse !yuksek ^+2 ~3s',
-  ];
+  const cmds = demoCommands();
   const tasks = [];
   for (const text of cmds) tasks.push((await c[1]('POST', `/api/projects/${p.id}/quick`, { text, confirm: true })).task);
   const meta = await c[0]('GET', `/api/projects/${p.id}`);
