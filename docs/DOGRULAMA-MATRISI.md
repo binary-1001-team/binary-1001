@@ -1,6 +1,6 @@
-# Gereksinim Doğrulama Matrisi — Final v3.0 (FR-01 – FR-20 & NFR)
+# Gereksinim Doğrulama Matrisi — Final v3.0 (SCRUM-44)
 
-Sorumlu: Zeki Can Karadeniz (Test) · Kapsam: **FR-01 – FR-20** (12 Must + 6 Should + 2 Faz 3: `FR-09`, `FR-20`) + NFR Performans/Kalite Ölçümleri + Canlı HTTPS E2E Doğrulaması
+Sorumlu: Zeki Can Karadeniz (Test) · Jira: **SCRUM-44** *(Üst Öğe: SCRUM-13)* · Kapsam: **FR-01 – FR-20** (12 Must + 6 Should + 2 Faz 3: `FR-09`, `FR-20`) + NFR Performans/Kalite Ölçümleri + Canlı HTTPS E2E Doğrulaması
 
 Bu belge, Binary 1001 Proje Yönetim Uygulaması'nın final `v3.0` sürümündeki tüm **20 fonksiyonel gereksinimin**, **fonksiyonel olmayan kalite/performans ölçütlerinin (NFR)** ve **canlı Render HTTPS ortamı uçtan uca (E2E) doğrulamasının** izlenebilirlik kanıtıdır.
 
