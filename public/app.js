@@ -52,6 +52,66 @@ function toast(msg, type = 'ok') {
   $('#toasts').append(t);
   setTimeout(() => t.remove(), 4200);
 }
+// Uygulamanın kendi onay penceresi (tarayıcının confirm() kutusu yerine). Promise<boolean> döner.
+// Varsayılan odak "Vazgeç"te; Esc veya dışarı tıklama vazgeçer. Diğer pencerelerin üstünde açılır.
+let confirmSeq = 0;
+function confirmDialog({ title, message = '', confirmLabel = 'Sil', cancelLabel = 'Vazgeç', danger = true } = {}) {
+  return new Promise((resolve) => {
+    const id = 'confirm-' + ++confirmSeq;
+    const prevFocus = document.activeElement;
+    const overlay = h('div', { class: 'overlay confirm-overlay', onmousedown: (e) => { if (e.target === overlay) done(false); } });
+    const cancelBtn = h('button', { class: 'btn', type: 'button', onclick: () => done(false) }, cancelLabel);
+    const okBtn = h('button', { class: 'btn ' + (danger ? 'danger-solid' : 'primary'), type: 'button', onclick: () => done(true) }, confirmLabel);
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(false); }
+      else if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === cancelBtn ? okBtn : cancelBtn).focus(); }
+    };
+    let closed = false;
+    function done(ok) {
+      if (closed) return;
+      closed = true;
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      if (prevFocus && document.contains(prevFocus)) prevFocus.focus?.();
+      resolve(ok);
+    }
+    overlay.append(h('div', { class: 'modal confirm-modal', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': id + '-t', 'aria-describedby': message ? id + '-m' : null },
+      h('h2', { id: id + '-t' }, title),
+      message ? h('p', { id: id + '-m', class: 'muted' }, message) : null,
+      h('div', { class: 'confirm-actions' }, cancelBtn, okBtn)));
+    window.addEventListener('keydown', onKey, true); // window yakalama: alttaki pencerelerin Esc dinleyicilerinden önce çalışır
+    document.body.append(overlay);
+    cancelBtn.focus();
+  });
+}
+// "⋯" (diğer işlemler) menüsü. items: [{ label, onclick, danger }] — boş öğeler atlanır.
+function moreMenu(items, { label = 'Diğer işlemler' } = {}) {
+  items = items.filter(Boolean);
+  if (!items.length) return null;
+  const wrap = h('div', { class: 'more-menu', onclick: (e) => e.stopPropagation() });
+  const outside = (e) => { if (!wrap.contains(e.target)) close(); };
+  const close = () => {
+    menu.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('mousedown', outside, true);
+  };
+  const menu = h('div', { class: 'menu', role: 'menu', hidden: true, onkeydown: (e) => {
+    const list = [...menu.querySelectorAll('button')];
+    const i = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length]?.focus(); }
+  } }, items.map((it) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item' + (it.danger ? ' danger' : ''), onclick: () => { close(); it.onclick(); } }, it.label)));
+  const btn = h('button', { type: 'button', class: 'btn sm more-btn', title: label, 'aria-label': label, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => {
+    if (!menu.hidden) return close();
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('mousedown', outside, true);
+    menu.querySelector('button')?.focus();
+  } }, '⋯');
+  wrap.append(btn, menu);
+  return wrap;
+}
 const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((s) => s[0].toLocaleUpperCase('tr')).join('');
 const avatar = (u, cls = '') => (u ? h('span', { class: 'avatar ' + cls, title: u.name + ' (@' + u.handle + ')' }, initials(u.name)) : h('span', { class: 'avatar ' + cls, title: 'Atanmamış', style: { opacity: '.45' } }, '–'));
 const PRIO_ICON = { dusuk: '▽', orta: '◇', yuksek: '△', acil: '▲' };
@@ -126,7 +186,7 @@ function attachAutocomplete(input, getSources) {
 // ====================================================================== Faz 2 modülü
 const P2 = createPhase2({
   h, $, api, state, toast, avatar, prioBadge, tagChip, timeAgo, formatDateTR, formatEstimate, PRIORITIES, PRIORITY_LABEL, PRIO_ICON,
-  attachAutocomplete, norm, can, parseEstimate,
+  attachAutocomplete, norm, can, parseEstimate, confirmDialog, moreMenu,
   openTask: (id) => openTask(id), loadNotifications: () => loadNotifications(),
 });
 
@@ -204,14 +264,14 @@ function updateTopbar() {
       drawNotifPop();
     } }, '🔔', h('span', { class: 'badge', id: 'notif-badge', hidden: !state.notif.unread }, state.notif.unread)));
   bar.replaceChildren(
-    h('a', { class: 'brand', href: '#/home' }, logo(), 'Proje Yönetimi'),
+    h('a', { class: 'brand', href: '#/home', 'aria-label': 'Proje Yönetimi' }, logo(), h('span', { class: 'brand-text' }, 'Proje Yönetimi')),
     h('nav', { class: 'topnav' }, h('a', { href: '#/home', class: location.hash.startsWith('#/home') ? 'on' : '' }, 'Ana sayfa'), h('a', { href: '#/projects', class: /^#\/(projects|p\/)/.test(location.hash) ? 'on' : '' }, 'Projeler')),
     state.proj ? h('span', { class: 'crumb' }, '/ ', h('b', {}, state.proj.project.name), ' ', h('span', { class: 'code-pill' }, state.proj.project.code)) : null,
     h('span', { class: 'spacer' }),
     h('span', { id: 'timer-slot' }, P2.timerChip()),
-    canShowQuickTask({ me: state.me, proj: state.proj, projects: state.projects }) ? h('button', { class: 'btn', id: 'quick-task-btn', onclick: () => openPalette(), title: 'Hızlı görev oluştur' }, '⚡ Hızlı görev ', h('kbd', {}, 'Ctrl K')) : null,
+    canShowQuickTask({ me: state.me, proj: state.proj, projects: state.projects }) ? h('button', { class: 'btn', id: 'quick-task-btn', onclick: () => openPalette(), title: 'Hızlı görev oluştur (Ctrl K)', 'aria-label': 'Hızlı görev oluştur' }, '⚡', h('span', { class: 'btn-text' }, ' Hızlı görev '), h('kbd', {}, 'Ctrl K')) : null,
     bell,
-    h('div', { class: 'row' }, avatar(state.me, 'lg'), h('div', { style: { lineHeight: 1.2 } }, h('div', { style: { fontWeight: 600 } }, state.me.name), h('div', { class: 'muted', style: { fontSize: '11.5px' } }, state.me.isAdmin ? 'Yönetici' : '@' + state.me.handle))),
+    h('div', { class: 'row user-chip', title: state.me.name + (state.me.isAdmin ? ' · Yönetici' : ' · @' + state.me.handle) }, avatar(state.me, 'lg'), h('div', { class: 'user-text', style: { lineHeight: 1.2 } }, h('div', { style: { fontWeight: 600 } }, state.me.name), h('div', { class: 'muted', style: { fontSize: '11.5px' } }, state.me.isAdmin ? 'Yönetici' : '@' + state.me.handle))),
     h('button', { class: 'btn', onclick: async () => { await api('POST', '/api/logout', {}); goLogin(); } }, 'Çıkış'));
 }
 // Oturum kapandığında tek seferde giriş ekranına git. Hash değişince hashchange zaten renderRoute'u
@@ -272,37 +332,57 @@ async function renderProjects() {
   state.projects = await api('GET', '/api/projects');
   state.projectsLoaded = true;
   updateTopbar();
-  const create = state.me.isAdmin ? h('div', { class: 'panel', style: { marginBottom: '18px' } }, h('h3', {}, 'Yeni proje'), (() => {
-    const name = h('input', { type: 'text', placeholder: 'Proje adı (örn. Web Sitesi)' });
-    const code = h('input', { type: 'text', placeholder: 'Kısa kod (örn. WEB)', maxlength: 10, style: { textTransform: 'uppercase' } });
-    const desc = h('input', { type: 'text', placeholder: 'Açıklama (isteğe bağlı)' });
-    const err = h('div', { class: 'err' });
-    return h('form', { onsubmit: async (e) => {
-      e.preventDefault();
-      err.textContent = '';
-      try {
-        const p = await api('POST', '/api/projects', { name: name.value, code: code.value, description: desc.value });
-        location.hash = `#/p/${p.id}/board`;
-      } catch (ex) { err.textContent = ex.message; }
-    } }, h('div', { class: 'row' }, h('div', { style: { flex: 2 } }, name), h('div', { style: { flex: 1 } }, code), h('div', { style: { flex: 3 } }, desc), h('button', { class: 'btn primary', type: 'submit' }, 'Oluştur')), err);
-  })()) : null;
-
+  const deleteProject = async (p) => {
+    const ok = await confirmDialog({ title: `“${p.name}” projesi silinsin mi?`, message: 'Projedeki tüm görevler, yorumlar, ekler ve süre kayıtları da silinir. Bu işlem geri alınamaz.', confirmLabel: 'Projeyi sil' });
+    if (!ok) return;
+    try { await api('DELETE', '/api/projects/' + p.id); toast('Proje silindi'); renderProjects(); } catch (e) { toast(e.message, 'error'); }
+  };
+  const open = (p) => (location.hash = `#/p/${p.id}/board`);
   main.replaceChildren(
-    h('div', { class: 'page-title' }, h('h1', {}, 'Projeler')),
-    create,
+    h('div', { class: 'page-title' }, h('h1', {}, 'Projeler'), h('span', { class: 'spacer' }),
+      state.me.isAdmin ? h('button', { class: 'btn primary', id: 'new-project-btn', onclick: openNewProject }, '+ Yeni proje') : null),
     state.projects.length
-      ? h('div', { class: 'grid-cards' }, state.projects.map((p) => h('div', { class: 'panel project-card', onclick: () => (location.hash = `#/p/${p.id}/board`) },
-          h('h3', {}, p.name, h('span', { class: 'code-pill' }, p.code)),
+      ? h('div', { class: 'grid-cards' }, state.projects.map((p) => h('div', { class: 'panel project-card', tabindex: 0, role: 'link', 'aria-label': `${p.name} projesini aç`, onclick: () => open(p), onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) open(p); } },
+          h('h3', {}, h('span', { class: 'pc-name' }, p.name), h('span', { class: 'code-pill' }, p.code), h('span', { class: 'spacer' }),
+            state.me.isAdmin ? moreMenu([{ label: 'Projeyi sil', danger: true, onclick: () => deleteProject(p) }], { label: `${p.name}: diğer işlemler` }) : null),
           h('div', { class: 'muted', style: { minHeight: '20px', marginBottom: '12px' } }, p.description || ' '),
           h('div', { class: 'bar ok' }, h('i', { style: { width: (p.total ? Math.round((p.done / p.total) * 100) : 0) + '%' } })),
-          h('div', { class: 'row', style: { marginTop: '8px', justifyContent: 'space-between' } },
+          h('div', { class: 'row wrap', style: { marginTop: '8px', justifyContent: 'space-between' } },
             h('span', { class: 'muted' }, `${p.done}/${p.total} görev tamamlandı · ${p.members} üye`),
-            h('span', { class: 'code-pill', style: { background: 'var(--surface-2)', color: 'var(--muted)' } }, ROLE_LABEL[p.role])),
-          state.me.isAdmin ? h('div', { style: { marginTop: '8px' } }, h('button', { class: 'btn sm danger', onclick: async (e) => {
-            e.stopPropagation();
-            if (confirm(`“${p.name}” projesi ve tüm görevleri kalıcı olarak silinecek. Emin misiniz?`)) { await api('DELETE', '/api/projects/' + p.id); renderProjects(); }
-          } }, 'Projeyi sil')) : null)))
-      : h('div', { class: 'panel empty' }, state.me.isAdmin ? 'Henüz proje yok. Yukarıdan ilk projeni oluştur.' : 'Henüz hiçbir projeye üye değilsiniz. Bir yöneticiden sizi projeye eklemesini isteyin.'));
+            h('span', { class: 'code-pill', style: { background: 'var(--surface-2)', color: 'var(--muted)' } }, ROLE_LABEL[p.role])))))
+      : h('div', { class: 'panel empty' }, state.me.isAdmin ? 'Henüz proje yok. “+ Yeni proje” ile ilk projeni oluştur.' : 'Henüz hiçbir projeye üye değilsiniz. Bir yöneticiden sizi projeye eklemesini isteyin.'));
+}
+// "+ Yeni proje" penceresi (ad, kısa kod, açıklama alt alta ve etiketli)
+function openNewProject() {
+  if ($('#project-modal')) return;
+  const name = h('input', { type: 'text', id: 'np-name', placeholder: 'örn. Web Sitesi', autocomplete: 'off' });
+  const code = h('input', { type: 'text', id: 'np-code', placeholder: 'örn. WEB', maxlength: 10, autocomplete: 'off', style: { textTransform: 'uppercase' } });
+  const desc = h('textarea', { id: 'np-desc', rows: 3, placeholder: 'İsteğe bağlı' });
+  const err = h('div', { class: 'err', role: 'alert' });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Oluştur');
+  const overlay = h('div', { class: 'overlay', id: 'project-modal', onmousedown: (e) => { if (e.target === overlay) close(); } });
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const close = () => { overlay.remove(); window.removeEventListener('keydown', onKey, true); $('#new-project-btn')?.focus(); };
+  overlay.append(h('div', { class: 'modal', style: { width: '520px' }, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'np-title' },
+    h('div', { class: 'modal-head' }, h('b', { id: 'np-title', style: { fontSize: '16px' } }, 'Yeni proje'), h('span', { class: 'spacer' }), h('button', { class: 'btn sm', type: 'button', onclick: close, 'aria-label': 'Kapat' }, '✕')),
+    h('form', { class: 'form-grid modal-form', onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      submit.disabled = true;
+      try {
+        const p = await api('POST', '/api/projects', { name: name.value, code: code.value, description: desc.value });
+        close();
+        location.hash = `#/p/${p.id}/board`;
+      } catch (ex) { err.textContent = ex.message; submit.disabled = false; }
+    } },
+      h('div', {}, h('label', { class: 'field', for: 'np-name' }, 'Proje adı'), name),
+      h('div', {}, h('label', { class: 'field', for: 'np-code' }, 'Kısa kod'), code, h('div', { class: 'hint', style: { marginTop: '4px' } }, 'Görev numaralarında kullanılır (örn. WEB-12). En fazla 10 karakter.')),
+      h('div', {}, h('label', { class: 'field', for: 'np-desc' }, 'Açıklama'), desc),
+      err,
+      h('div', { class: 'confirm-actions' }, h('button', { class: 'btn', type: 'button', onclick: close }, 'Vazgeç'), submit))));
+  window.addEventListener('keydown', onKey, true);
+  document.body.append(overlay);
+  name.focus();
 }
 
 // ====================================================================== proje sayfası
@@ -527,12 +607,18 @@ async function openTask(id) {
     };
     cInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
 
-    overlay.replaceChildren(h('div', { class: 'modal', role: 'dialog', 'aria-label': t.key },
-      h('div', { class: 'modal-head' }, h('span', { class: 'key' }, t.key), t.overdue ? h('span', { class: 'pill-over' }, 'Gecikmiş') : null, t.isBlocked ? h('span', { class: 'pill-blocked' }, '⏳ Engelli') : null, h('span', { class: 'spacer' }),
+    overlay.replaceChildren(h('div', { class: 'modal task-modal', role: 'dialog', 'aria-label': t.key },
+      h('div', { class: 'modal-top' }, h('div', { class: 'modal-head' }, h('span', { class: 'key' }, t.key), t.overdue ? h('span', { class: 'pill-over' }, 'Gecikmiş') : null, t.isBlocked ? h('span', { class: 'pill-blocked' }, '⏳ Engelli') : null, h('span', { class: 'spacer' }),
         h('button', { class: 'btn sm', id: 'focus-btn', title: 'Dikkat dağıtıcıları gizle, yalnızca bu göreve odaklan', onclick: enterFocus }, '🎯 Odak modu'),
-        canDelete ? h('button', { class: 'btn sm danger', onclick: async () => { if (confirm(`${t.key} silinsin mi?`)) { await api('DELETE', '/api/tasks/' + t.id); closeModal(); state.view?.refresh?.(); toast('Görev silindi'); } } }, 'Sil') : null,
+        moreMenu([
+          canDelete ? { label: 'Görevi sil', danger: true, onclick: async () => {
+            const ok = await confirmDialog({ title: `${t.key} silinsin mi?`, message: 'Alt görevler, yorumlar ve ekler de silinir. Bu işlem geri alınamaz.', confirmLabel: 'Sil' });
+            if (!ok) return;
+            try { await api('DELETE', '/api/tasks/' + t.id); closeModal(); state.view?.refresh?.(); toast('Görev silindi'); } catch (e) { toast(e.message, 'error'); }
+          } } : null,
+        ], { label: `${t.key}: diğer işlemler` }),
         h('button', { class: 'btn sm', onclick: closeModal, 'aria-label': 'Kapat' }, '✕')),
-      h('div', { style: { padding: '0 20px' } }, title),
+      h('div', { class: 'modal-title' }, title)),
       h('div', { class: 'modal-body' },
         h('div', {},
           h('div', { class: 'section-title', style: { marginTop: 0 } }, 'Açıklama'), desc,
@@ -540,7 +626,7 @@ async function openTask(id) {
           dependenciesSection,
           P2.attachmentsSection({ detail, w, refresh }),
           h('div', { class: 'section-title' }, `Yorumlar (${comments.length})`),
-          comments.map((c) => commentView(c, async (body) => { detail = { ...detail, ...(await api('PATCH', '/api/comments/' + c.id, { body })) }; draw(); }, async () => { if (confirm('Yorum silinsin mi?')) { detail = { ...detail, ...(await api('DELETE', '/api/comments/' + c.id)) }; draw(); } })),
+          comments.map((c) => commentView(c, async (body) => { detail = { ...detail, ...(await api('PATCH', '/api/comments/' + c.id, { body })) }; draw(); }, async () => { if (await confirmDialog({ title: 'Yorum silinsin mi?', message: 'Bu işlem geri alınamaz.' })) { try { detail = { ...detail, ...(await api('DELETE', '/api/comments/' + c.id)) }; draw(); } catch (e) { toast(e.message, 'error'); } } })),
           w ? [cInputWrap, h('div', { style: { marginTop: '8px' } }, h('button', { class: 'btn primary', onclick: send }, 'Yorum yaz'))] : h('div', { class: 'hint' }, 'İzleyici rolüyle yorum yazamazsınız.'),
           h('div', { class: 'section-title' }, 'Aktivite'),
           h('ul', { class: 'activity' }, activity.map((a) => h('li', {}, h('b', {}, a.user?.name || 'Sistem'), ' · ', a.text, h('span', { class: 'muted' }, ' · ' + timeAgo(a.at)))))),
@@ -825,6 +911,10 @@ async function renderDashboard(el) {
     const maxLoad = Math.max(1, ...d.workload.map((w) => w.openCount));
     const prioRows = [['acil', 'Acil'], ['yuksek', 'Yüksek'], ['orta', 'Orta'], ['dusuk', 'Düşük'], ['yok', 'Belirsiz']];
     const maxPrio = Math.max(1, ...Object.values(d.priorityDist));
+    const statusTotal = d.statusDist.reduce((a, s) => a + s.count, 0);
+    const prioTotal = prioRows.reduce((a, [k]) => a + (d.priorityDist[k] || 0), 0);
+    // "3 · %50" — sayı ve dağılım içindeki yüzde; 0 olan satırlar soluk gösterilir
+    const countPct = (n, total) => h('span', { class: 'val' + (n ? '' : ' zero'), title: `${n} görev` + (total ? ` (toplamın %${Math.round((n / total) * 100)}'i)` : '') }, n ? `${n} · %${Math.round((n / total) * 100)}` : '0');
     const w = !!can().writeTask;
     const fbar = h('div', { class: 'panel row wrap', style: { marginBottom: '16px' } },
       h('div', {}, h('label', { class: 'field' }, 'Etiket'), h('select', { onchange: (e) => { filters.tag = e.target.value; load(); } }, h('option', { value: '' }, 'Tümü'), state.proj.tags.map((g) => h('option', { value: g.name, selected: filters.tag === g.name }, g.name)))),
@@ -850,12 +940,12 @@ async function renderDashboard(el) {
           h('div', { class: 'stat', onclick: () => go(`durum = ${quoteVal(d.doneColumnName)}`) }, h('b', {}, d.progress.done), h('span', { class: 'muted' }, 'Tamamlanan')),
           h('div', { class: 'stat', onclick: () => go(notDone) }, h('b', {}, d.progress.open), h('span', { class: 'muted' }, 'Açık')))),
       h('div', { class: 'panel c8' }, h('h3', {}, 'Durum dağılımı ', h('span', { class: 'muted', style: { fontWeight: 400 } }, '(bir sütunda biriken görevler darboğazı gösterir)')),
-        d.statusDist.map((s) => h('div', { class: 'hbar', onclick: () => go(`durum = ${quoteVal(s.name)}`) }, h('span', { class: 'lbl' }, s.name), h('div', { class: 'bar' }, h('i', { style: { width: (s.count / maxStatus) * 100 + '%', background: s.kind === 'done' ? 'var(--ok)' : 'var(--accent)' } })), h('span', { class: 'val' }, `${s.count} görev`)))),
-      h('div', { class: 'panel c6' }, h('h3', {}, 'Ekip iş yükü ', h('span', { class: 'muted', style: { fontWeight: 400 } }, '(açık görev · toplam tahmini süre)')),
-        d.workload.length ? d.workload.map((x) => h('div', { class: 'hbar', style: { gridTemplateColumns: '150px 1fr 250px' }, onclick: () => go(x.user ? `atanan = @${x.user.handle} AND ${notDone}` : `atanan BOS AND ${notDone}`) },
-          h('span', { class: 'lbl row' }, avatar(x.user), x.user ? x.user.name : 'Atanmamış'), h('div', { class: 'bar' }, h('i', { style: { width: (x.openCount / maxLoad) * 100 + '%', background: 'var(--warn)' } })), h('span', { class: 'val' }, `${x.openCount} görev · ${x.estimateMin ? formatEstimate(x.estimateMin) : '—'} tahmin · ${x.spentMin ? P2.fmtMin(x.spentMin) : '—'} harcanan`))) : h('div', { class: 'empty' }, 'Açık görev yok')),
+        d.statusDist.map((s) => h('div', { class: 'hbar', onclick: () => go(`durum = ${quoteVal(s.name)}`) }, h('span', { class: 'lbl' }, s.name), h('div', { class: 'bar' }, h('i', { style: { width: (s.count / maxStatus) * 100 + '%', background: s.kind === 'done' ? 'var(--ok)' : 'var(--accent)' } })), countPct(s.count, statusTotal)))),
+      h('div', { class: 'panel c6' }, h('h3', {}, 'Ekip iş yükü ', h('span', { class: 'muted', style: { fontWeight: 400 } }, '(çubuk: açık görev sayısı · yanında tahmini ve harcanan süre)')),
+        d.workload.length ? d.workload.map((x) => h('div', { class: 'hbar wide', title: `${x.openCount} açık görev`, onclick: () => go(x.user ? `atanan = @${x.user.handle} AND ${notDone}` : `atanan BOS AND ${notDone}`) },
+          h('span', { class: 'lbl row' }, avatar(x.user), x.user ? x.user.name : 'Atanmamış'), h('div', { class: 'bar', 'aria-label': `${x.openCount} açık görev` }, h('i', { style: { width: (x.openCount / maxLoad) * 100 + '%', background: 'var(--warn)' } })), h('span', { class: 'val' }, `${x.openCount} görev · ${x.estimateMin ? formatEstimate(x.estimateMin) : '—'} tahmin · ${x.spentMin ? P2.fmtMin(x.spentMin) : '—'} harcanan`))) : h('div', { class: 'empty' }, 'Açık görev yok')),
       h('div', { class: 'panel c6' }, h('h3', {}, 'Öncelik dağılımı ', h('span', { class: 'muted', style: { fontWeight: 400 } }, '(açık görevler)')),
-        prioRows.map(([k, label]) => h('div', { class: 'hbar', onclick: () => go(k === 'yok' ? `oncelik BOS AND ${notDone}` : `oncelik = ${k} AND ${notDone}`) }, h('span', { class: 'lbl' }, k === 'yok' ? label : prioBadge(k)), h('div', { class: 'bar' }, h('i', { style: { width: (d.priorityDist[k] / maxPrio) * 100 + '%', background: k === 'acil' ? 'var(--danger)' : k === 'yuksek' ? 'var(--warn)' : 'var(--accent)' } })), h('span', { class: 'val' }, d.priorityDist[k])))),
+        prioRows.map(([k, label]) => h('div', { class: 'hbar', onclick: () => go(k === 'yok' ? `oncelik BOS AND ${notDone}` : `oncelik = ${k} AND ${notDone}`) }, h('span', { class: 'lbl' }, k === 'yok' ? label : prioBadge(k)), h('div', { class: 'bar' }, h('i', { style: { width: ((d.priorityDist[k] || 0) / maxPrio) * 100 + '%', background: k === 'acil' ? 'var(--danger)' : k === 'yuksek' ? 'var(--warn)' : 'var(--accent)' } })), countPct(d.priorityDist[k] || 0, prioTotal)))),
       h('div', { class: 'panel c12' }, h('h3', {}, 'Riskli görevler ', h('span', { class: 'muted', style: { fontWeight: 400 } }, '(son tarihi geçmiş veya 3 gün içinde dolacak' + (w ? '; atanan ve tarihi buradan değiştirebilirsiniz)' : ')'))), riskyTable),
       h('div', { class: 'panel c12', id: 'reports-box' }),
       h('div', { class: 'panel c12' }, h('h3', {}, 'Son aktiviteler'), activityList(d.recent))));
