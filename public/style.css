@@ -84,7 +84,7 @@ main { padding: 22px 24px 60px; max-width: 1700px; margin: 0 auto; }
 .form-grid { display: grid; gap: 12px; }
 
 /* Giriş */
-.auth { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+.auth { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 20px; }
 .auth .panel { width: 400px; max-width: 100%; padding: 28px; }
 .auth h1 { font-size: 20px; margin: 0 0 4px; }
 .tabs-mini { display: flex; gap: 4px; background: var(--surface-2); padding: 4px; border-radius: 9px; margin: 16px 0; }
