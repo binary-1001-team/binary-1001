@@ -5,7 +5,7 @@
 const MAX_UPLOAD = 10 * 1024 * 1024;
 
 export function createPhase2(ctx) {
-  const { h, $, api, state, toast, avatar, prioBadge, tagChip, timeAgo, formatDateTR, formatEstimate, PRIORITIES, PRIORITY_LABEL, PRIO_ICON, attachAutocomplete, norm, can } = ctx;
+  const { h, $, api, state, toast, avatar, prioBadge, tagChip, timeAgo, formatDateTR, formatEstimate, PRIORITIES, PRIORITY_LABEL, PRIO_ICON, attachAutocomplete, norm, can, confirmDialog } = ctx;
 
   // ================================================================ yardımcılar
   const fmtMin = (m) => {
@@ -161,7 +161,7 @@ export function createPhase2(ctx) {
                 a.image ? h('button', { class: 'btn sm', onclick: () => lightbox(a) }, 'Önizle') : null,
                 w && (a.user.id === state.me.id || manager)
                   ? h('button', { class: 'btn sm danger', onclick: async () => {
-                      if (!confirm(`“${a.name}” silinsin mi?`)) return;
+                      if (!(await confirmDialog({ title: `“${a.name}” silinsin mi?`, message: 'Dosya görevden kalıcı olarak kaldırılır.' }))) return;
                       try { await api('DELETE', '/api/attachments/' + a.id); await refresh(); state.view?.refresh?.(); } catch (e) { toast(e.message, 'error'); }
                     } }, 'Sil') : null)))))
         : h('div', { class: 'muted' }, w ? 'Henüz dosya yok. Ekran görüntüsü veya log dosyası ekleyebilirsiniz.' : 'Bu göreve dosya eklenmemiş.'));
@@ -192,7 +192,7 @@ export function createPhase2(ctx) {
     if (!w) return null;
     return h('button', { class: 'btn primary', onclick: async () => {
       try { await api('POST', `/api/tasks/${task.id}/timer/start`, {}); await done(); } catch (e) {
-        if (e.data?.code === 'timer_running' && confirm(`${e.data.running.key} görevinde çalışan bir sayacınız var.\nAynı anda yalnızca bir sayaç çalışabilir. O sayacı durdurup bu görevde başlatılsın mı?`)) {
+        if (e.data?.code === 'timer_running' && await confirmDialog({ title: `${e.data.running.key} görevinde çalışan bir sayacınız var`, message: 'Aynı anda yalnızca bir sayaç çalışabilir. O sayacı durdurup bu görevde başlatılsın mı?', confirmLabel: 'Durdur ve burada başlat', danger: false })) {
           try { await api('POST', `/api/tasks/${task.id}/timer/start`, { switch: true }); await done(); } catch (e2) { toast(e2.message, 'error'); }
         } else if (e.data?.code !== 'timer_running') toast(e.message, 'error');
       }
@@ -224,9 +224,10 @@ export function createPhase2(ctx) {
 
     const startStop = timerButton({ task, mine, w, done });
 
-    const dur = h('input', { type: 'text', placeholder: 'örn. 1s30d, 45d, 2s', 'aria-label': 'Süre' });
-    const date = h('input', { type: 'date', value: todayISO(), max: todayISO(), 'aria-label': 'Tarih' });
-    const note = h('input', { type: 'text', placeholder: 'Not (isteğe bağlı)', maxlength: 200, 'aria-label': 'Not' });
+    const fid = `te-${task.id}`;
+    const dur = h('input', { type: 'text', id: fid + '-dur', placeholder: '1s30d', 'aria-describedby': fid + '-help' });
+    const date = h('input', { type: 'date', id: fid + '-date', value: todayISO(), max: todayISO() });
+    const note = h('input', { type: 'text', id: fid + '-note', placeholder: 'İsteğe bağlı', maxlength: 200 });
     const addManual = async () => {
       const min = parseDur(dur.value);
       if (min == null || min < 1 || min > 1440) return toast('Süre biçimi: 1s30d, 45d veya 2s (en fazla 24 saat)', 'error');
@@ -242,14 +243,20 @@ export function createPhase2(ctx) {
       task.estimateMin != null ? h('div', { class: 'bar' + (over ? ' warn' : ''), style: { margin: '6px 0 10px' } }, h('i', { style: { width: pct + '%' } })) : h('div', { class: 'hint', style: { margin: '4px 0 8px' } }, 'Tahmini süre girerseniz karşılaştırma görünür.'),
       startStop ? h('div', { style: { marginBottom: '8px' } }, startStop) : null,
       others.length ? h('div', { class: 'hint', style: { marginBottom: '8px' } }, `Sayaç çalışıyor: ${others.map((e) => e.user.name).join(', ')}`) : null,
-      w ? h('div', { class: 'time-form' }, dur, date, note, h('button', { class: 'btn', onclick: addManual }, '+ Elle süre ekle')) : null,
+      w ? h('div', { class: 'time-form' },
+        h('div', { class: 'time-row' },
+          h('div', {}, h('label', { class: 'field', for: fid + '-dur' }, 'Süre'), dur),
+          h('div', {}, h('label', { class: 'field', for: fid + '-date' }, 'Tarih'), date)),
+        h('div', { class: 'hint', id: fid + '-help' }, 'Biçim: 1s30d, 45d veya 2s'),
+        h('div', {}, h('label', { class: 'field', for: fid + '-note' }, 'Not'), note),
+        h('button', { class: 'btn', onclick: addManual }, '+ Elle süre ekle')) : null,
       timeEntries.length ? h('details', { style: { marginTop: '8px' } }, h('summary', { class: 'hint', style: { cursor: 'pointer' } }, `Kayıtlar (${timeEntries.length})`),
         h('ul', { class: 'activity' }, timeEntries.map((e) => h('li', {},
           h('b', {}, e.user.name), ' · ', e.kind === 'timer' ? '⏱ ' : '✎ ', e.running ? h('span', { class: 'mono', 'data-live-start': e.startedAt }, fmtClock(e.seconds)) : fmtMin(e.seconds / 60), e.note ? ` · ${e.note}` : '',
           h('span', { class: 'muted' }, ` · ${new Date(e.startedAt).toLocaleDateString('tr-TR')}`),
           !e.running && w && (e.user.id === state.me.id || manager)
             ? h('button', { class: 'btn sm ghost danger', style: { float: 'right' }, title: 'Kaydı sil', onclick: async () => {
-                if (!confirm('Bu süre kaydı silinsin mi?')) return;
+                if (!(await confirmDialog({ title: 'Bu süre kaydı silinsin mi?', message: 'Görevin harcanan süresi buna göre azalır. Bu işlem geri alınamaz.' }))) return;
                 try { await api('DELETE', '/api/time/' + e.id); await done(); } catch (ex) { toast(ex.message, 'error'); }
               } }, '✕') : null)))) : null);
   }
@@ -393,7 +400,7 @@ export function createPhase2(ctx) {
             h('td', { style: { whiteSpace: 'nowrap' } },
               writable ? h('button', { class: 'btn sm primary', onclick: () => openTemplateForm({ pid, meta: state.proj, tpl: t }) }, 'Kullan') : null, ' ',
               !t.builtin && writable && (t.creatorId === state.me.id || can().deleteAnyTask)
-                ? h('button', { class: 'btn sm danger', onclick: async () => { if (confirm(`“${t.name}” şablonu silinsin mi?`)) { await api('DELETE', '/api/templates/' + t.id); draw(); } } }, 'Sil') : null))))),
+                ? h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmDialog({ title: `“${t.name}” şablonu silinsin mi?`, message: 'Bu işlem geri alınamaz. Şablondan oluşturulmuş görevler etkilenmez.' })) { try { await api('DELETE', '/api/templates/' + t.id); draw(); } catch (e) { toast(e.message, 'error'); } } } }, 'Sil') : null))))),
         h('div', { class: 'hint', style: { marginTop: '10px' } }, 'Komut satırında (Ctrl+K) ', h('code', {}, 'Başlık @kişi ^cuma /sablon:ad'), ' yazınca şablonun formu, komuttaki alanlar dolu olarak açılır.'));
     };
     state.view = { refresh: draw };
@@ -447,8 +454,8 @@ export function createPhase2(ctx) {
       [ids[a], ids[b]] = [ids[b], ids[a]];
       return ids;
     };
-    const deleteColumn = (c) => {
-      if (!confirm(`“${c.name}” sütunu silinsin mi?`)) return;
+    const deleteColumn = async (c) => {
+      if (!(await confirmDialog({ title: `“${c.name}” sütunu silinsin mi?`, message: 'Sütunda görev varsa bir sonraki adımda görevlerin taşınacağı sütunu seçersiniz.' }))) return;
       act(async () => {
         try {
           await api('DELETE', '/api/columns/' + c.id);
