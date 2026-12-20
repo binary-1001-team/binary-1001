@@ -727,6 +727,18 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
       if (!subtasksByTask.has(s.task_id)) subtasksByTask.set(s.task_id, []);
       subtasksByTask.get(s.task_id).push({ title: s.title, isCompleted: !!s.is_completed });
     }
+    const recentActivity = S(`${ACT_SELECT} WHERE a.project_id=? ORDER BY a.id DESC LIMIT 30`).all(pid).map((a) => {
+      const detail = JSON.parse(a.detail || '{}');
+      return {
+        id: a.id,
+        at: new Date(a.created_at).toISOString(),
+        user: a.u_handle || a.u_name || 'sistem',
+        action: a.action,
+        taskKey: a.task_key,
+        text: activityText(a, detail),
+        detail,
+      };
+    });
 
     const context = {
       today: todayISO(),
@@ -748,6 +760,7 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
         isBlocked: t.isBlocked,
         subtasks: subtasksByTask.get(t.id) || [],
       })),
+      recentActivity,
     };
 
     const cfg = getAiConfig();
@@ -839,10 +852,21 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
           const okDel = canDeleteAny || (role === 'takim_uyesi' && row.creator_id === c.user.id);
           if (!okDel) throw forbidden('Yalnızca kendi açtığınız görevleri silebilirsiniz');
           const task = getTask(pid, row.id);
+          const snapshot = {
+            title: task.title,
+            description: task.description,
+            columnName: task.column.name,
+            assigneeHandle: task.assignee?.handle || null,
+            priority: task.priority,
+            dueDate: task.dueDate,
+            estimateMin: task.estimateMin,
+            tags: task.tags.map((g) => g.name),
+            subtasks: listSubtasks(row.id).map((s) => s.title),
+          };
           const files = S('SELECT stored_name n FROM attachments WHERE task_id=?').all(row.id).map((x) => x.n);
           tx(() => {
             recordEvent(row.id, pid, 'deleted', null);
-            logActivity(pid, task, c.user.id, 'task_deleted', { key: task.key, title: task.title });
+            logActivity(pid, task, c.user.id, 'task_deleted', { key: task.key, title: task.title, snapshot });
             S('DELETE FROM tasks WHERE id=?').run(row.id);
           });
           purgeFiles(files);
@@ -1222,10 +1246,21 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
     const ok = CAN.deleteAnyTask.includes(role) || (role === 'takim_uyesi' && row.creator_id === c.user.id);
     if (!ok) throw forbidden('Yalnızca kendi açtığınız görevleri silebilirsiniz');
     const task = getTask(pid, row.id);
+    const snapshot = {
+      title: task.title,
+      description: task.description,
+      columnName: task.column.name,
+      assigneeHandle: task.assignee?.handle || null,
+      priority: task.priority,
+      dueDate: task.dueDate,
+      estimateMin: task.estimateMin,
+      tags: task.tags.map((g) => g.name),
+      subtasks: listSubtasks(row.id).map((s) => s.title),
+    };
     const files = S('SELECT stored_name n FROM attachments WHERE task_id=?').all(row.id).map((x) => x.n);
     tx(() => {
       recordEvent(row.id, pid, 'deleted', null);
-      logActivity(pid, task, c.user.id, 'task_deleted', { key: task.key, title: task.title });
+      logActivity(pid, task, c.user.id, 'task_deleted', { key: task.key, title: task.title, snapshot });
       S('DELETE FROM tasks WHERE id=?').run(row.id);
     });
     purgeFiles(files);

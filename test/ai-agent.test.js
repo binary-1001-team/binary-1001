@@ -280,3 +280,58 @@ test('AI_TOOL_DECLARATIONS: Gemini şemasında boş enum değeri bulunmaz', () =
     }
   }
 });
+
+test('AI Agent: recentActivity geçmişi ve silinen görev snapshot bilgisi planlayıcıya iletilir (undo desteği)', async () => {
+  let seenActivity = null;
+  const undoApp = createApp({
+    dbPath: ':memory:',
+    aiPlanner: async ({ context }) => {
+      seenActivity = context.recentActivity;
+      const calls = [];
+      for (const act of context.recentActivity.slice(0, 2)) {
+        if (act.action === 'task_deleted' && act.detail?.snapshot) {
+          calls.push({ tool: 'create_task', args: act.detail.snapshot });
+        } else if (act.action === 'status_changed' && act.detail?.from) {
+          calls.push({ tool: 'move_task', args: { taskKey: act.taskKey, columnName: act.detail.from } });
+        }
+      }
+      return { model: 'gemini-2.5-flash', reply: 'Son 2 aksiyon geri alınacak.', calls };
+    },
+  });
+  await new Promise((r) => undoApp.server.listen(0, '127.0.0.1', r));
+  const undoBase = `http://127.0.0.1:${undoApp.server.address().port}`;
+  try {
+    const c = client(undoBase);
+    await c('POST', '/api/register', { name: 'Yönetici', email: 'undo@ai.test', password: 'password123' });
+    const p = (await c('POST', '/api/projects', { name: 'Undo Projesi', code: 'UND' })).json;
+    const meta = (await c('GET', `/api/projects/${p.id}`)).json;
+    const t1 = (await c('POST', `/api/projects/${p.id}/tasks`, { title: 'Taşınan görev', priority: 'orta' })).json;
+    const t2 = (await c('POST', `/api/projects/${p.id}/tasks`, { title: 'Silinen görev', tags: ['bug'], priority: 'acil' })).json;
+    await c('POST', `/api/tasks/${t1.id}/move`, { columnId: meta.columns[1].id }); // Devam Ediyor
+    await c('DELETE', `/api/tasks/${t2.id}`);
+
+    const plan = await c('POST', `/api/projects/${p.id}/ai/plan`, { prompt: 'son iki aksiyonu geri al' });
+    assert.equal(plan.status, 200);
+    assert.ok(Array.isArray(seenActivity) && seenActivity.length >= 2);
+    assert.equal(seenActivity[0].action, 'task_deleted');
+    assert.equal(seenActivity[0].detail.snapshot.title, 'Silinen görev');
+    assert.deepEqual(seenActivity[0].detail.snapshot.tags, ['bug']);
+    assert.equal(seenActivity[1].action, 'status_changed');
+    assert.equal(seenActivity[1].detail.from, 'Yapılacak');
+
+    const exec = await c('POST', `/api/projects/${p.id}/ai/execute`, {
+      actions: plan.json.actions.map(({ tool, args }) => ({ tool, args })),
+    });
+    assert.equal(exec.json.executed, 2);
+    assert.equal(exec.json.failed, 0);
+
+    const tasksAfter = (await c('GET', `/api/projects/${p.id}/tasks`)).json;
+    assert.equal(tasksAfter.find((x) => x.id === t1.id).column.name, 'Yapılacak');
+    const restored = tasksAfter.find((x) => x.title === 'Silinen görev');
+    assert.ok(restored, 'silinen görev snapshot ile geri oluşturulmalı');
+    assert.equal(restored.priority, 'acil');
+    assert.ok(restored.tags.some((g) => g.name === 'bug'));
+  } finally {
+    await undoApp.close();
+  }
+});
