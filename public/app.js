@@ -733,9 +733,9 @@ const AI_TOOL_ICON = {
 };
 const AI_EXAMPLES = [
   'bug etiketi olan görevleri sil',
+  'son üç aksiyonu geri al',
   'gecikmiş görevleri acil yap ve Devam Ediyor sütununa taşı',
   'Mobil ödeme testi için 3 alt görevli yüksek öncelikli görev aç ve ayse’ye ata',
-  'Bu projedeki gecikmiş ve acil görevleri özetle',
 ];
 
 async function openPalette(initialMode = 'quick') {
