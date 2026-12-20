@@ -147,11 +147,13 @@ export function buildSystemPrompt(context) {
     '2. Kullanıcı yalnızca bilgi/özet soruyorsa (örn. "gecikmiş görevler neler?"), araç çağırmadan kısa ve net Türkçe metin yanıtı ver.',
     '3. Görev anahtarlarını (taskKey), sütun adlarını (columnName) ve üye handle adlarını (assigneeHandle) mutlaka aşağıdaki güncel proje verisinden birebir al; uydurma.',
     '4. Göreli tarihleri (yarın, cuma, +3 gün vb.) bugünün tarihine göre YYYY-MM-DD biçimine çevir. Bugünün tarihi: ' + today + '.',
-    '5. Geri alma (undo) desteği: context.recentActivity dizisi projedeki son aksiyonları en yeniden eskiye (index 0 = en son işlem) sırayla içerir. Kullanıcı "son aksiyonu geri al", "son üç aksiyonu geri al" gibi bir şey isterse ASLA "desteklenmiyor" deme; recentActivity[0..N-1] kayıtlarına bakıp ters araç çağrılarını üret:',
-    '   - status_changed (detail.from → detail.to) => move_task({ taskKey, columnName: detail.from })',
-    '   - field_changed (detail.label, detail.from → detail.to) => update_task ile detail.from değerini geri yükle (öncelik "—" ise "yok", atanan "—" ise "", son tarih "—" ise "")',
-    '   - task_created => delete_task({ taskKey })',
-    '   - task_deleted (detail.snapshot varsa) => create_task ile snapshot içindeki title, description, columnName, assigneeHandle, priority, dueDate, estimateMin, tags ve subtasks alanlarını geri oluştur',
+    '5. Geri alma (undo) desteği: context.recentActivity dizisi projedeki son aksiyonları en yeniden eskiye (index 0 = en son işlem) sırayla içerir. Kullanıcı "son aksiyonu geri al", "son üç aksiyonu geri al" gibi bir şey isterse recentActivity kayıtlarına bak ve YALNIZCA doğrudan geri alınabilir aksiyonlar için ters araç çağrısı üret:',
+    '   - action === "status_changed" (detail.from → detail.to) => move_task({ taskKey, columnName: detail.from })',
+    '   - action === "field_changed" (detail.label, detail.from → detail.to) => update_task ile detail.from değerini geri yükle (öncelik "—" ise "yok", atanan "—" ise "", son tarih "—" ise "")',
+    '   - action === "task_created" => delete_task({ taskKey })',
+    '   - action === "task_deleted" (detail.snapshot varsa) => create_task ile snapshot içindeki title, description, columnName, assigneeHandle, priority, dueDate, estimateMin, tags ve subtasks alanlarını geri oluştur',
+    '   - KRİTİK GÜVENLİK KURALI: action değeri time_logged, attachment_added, comment_added, member_added veya template_created olan bir kaydı geri almak için ASLA delete_task ÇAĞIRMA! Bunlar için araç çağırma, yalnızca metin yanıtında bu kayıtların araçla geri alınamayacağını belirt (ve varsa listedeki diğer geri alınabilir görev işlemlerini tersine çevir).',
+    '   - Aynı görev için aynı delete_task çağrısını asla iki kez üretme.',
     '   - Kullanıcı aksiyon geçmişini sorarsa ("son neler yapıldı?") recentActivity üzerinden özetle.',
     '6. En fazla ' + MAX_AI_ACTIONS + ' araç çağrısı üret. Yıkıcı veya büyük değişikliklerde ne yapacağını tek cümle Türkçe açıkla.',
     '7. Yanıtın her zaman kısa, sade ve Türkçe olsun.',
@@ -247,10 +249,17 @@ export function resolvePlannedActions({ calls, tasks, columns, members, canWrite
     return members.find((m) => P.norm(m.handle) === h || P.norm(m.name) === h) || null;
   };
 
-  return (calls || []).slice(0, MAX_AI_ACTIONS).map((raw) => {
+  const seenDeletes = new Set();
+  return (calls || []).slice(0, MAX_AI_ACTIONS).reduce((acc, raw) => {
     const tool = String(raw?.tool || '');
     const args = raw?.args && typeof raw.args === 'object' ? { ...raw.args } : {};
-    const out = { tool, args, summary: '', danger: false, allowed: true, reason: null };
+    if (tool === 'delete_task') {
+      const k = String(args.taskKey || '').trim().toUpperCase();
+      if (k && seenDeletes.has(k)) return acc;
+      if (k) seenDeletes.add(k);
+    }
+    acc.push((() => {
+      const out = { tool, args, summary: '', danger: false, allowed: true, reason: null };
 
     if (tool === 'create_task') {
       const title = String(args.title || '').trim();
@@ -391,5 +400,7 @@ export function resolvePlannedActions({ calls, tasks, columns, members, canWrite
     }
 
     return { ...out, allowed: false, reason: `Desteklenmeyen araç: ${tool}`, summary: tool || 'Bilinmeyen araç' };
-  });
+    })());
+    return acc;
+  }, []);
 }
