@@ -883,7 +883,7 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
           if (args.title !== undefined) patchBody.title = args.title;
           if (args.description !== undefined) patchBody.description = args.description;
           if (args.assigneeHandle !== undefined) patchBody.assignee = args.assigneeHandle || '';
-          if (args.priority !== undefined) patchBody.priority = args.priority || '';
+          if (args.priority !== undefined) patchBody.priority = (!args.priority || args.priority === 'yok') ? '' : args.priority;
           if (args.dueDate !== undefined) patchBody.dueDate = args.dueDate || '';
           if (args.estimateMin !== undefined) patchBody.estimateMin = args.estimateMin == null ? null : Number(args.estimateMin);
           if (Array.isArray(args.tags)) {
