@@ -35,7 +35,7 @@ export const AI_TOOL_DECLARATIONS = [
         title: { type: 'STRING', description: 'Yeni başlık' },
         description: { type: 'STRING', description: 'Yeni açıklama' },
         assigneeHandle: { type: 'STRING', description: 'Yeni atanan handle adı; atamayı kaldırmak için boş dize ""' },
-        priority: { type: 'STRING', enum: ['dusuk', 'orta', 'yuksek', 'acil', ''], description: 'Yeni öncelik; kaldırmak için ""' },
+        priority: { type: 'STRING', enum: ['dusuk', 'orta', 'yuksek', 'acil', 'yok'], description: 'Yeni öncelik; önceliği kaldırmak için "yok" yaz' },
         dueDate: { type: 'STRING', description: 'Yeni son tarih YYYY-MM-DD; kaldırmak için ""' },
         estimateMin: { type: 'INTEGER', description: 'Yeni tahmini süre (dakika)' },
         tags: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Tüm etiketleri bu listeyle değiştirir' },
@@ -313,10 +313,14 @@ export function resolvePlannedActions({ calls, tasks, columns, members, canWrite
         }
       }
       if (args.priority !== undefined) {
-        if (args.priority !== '' && args.priority !== null && !P.PRIORITIES.includes(args.priority)) {
+        if (args.priority === 'yok' || args.priority === '' || args.priority === null) {
+          args.priority = '';
+          changes.push('öncelik: kaldır');
+        } else if (P.PRIORITIES.includes(args.priority)) {
+          changes.push(`öncelik: ${P.PRIORITY_LABEL[args.priority]}`);
+        } else {
           return { ...out, args, allowed: false, reason: `Geçersiz öncelik: ${args.priority}`, summary: `${t.key} güncelle` };
         }
-        changes.push(`öncelik: ${args.priority ? P.PRIORITY_LABEL[args.priority] : 'kaldır'}`);
       }
       if (args.dueDate !== undefined) changes.push(`son tarih: ${args.dueDate || 'kaldır'}`);
       if (args.estimateMin !== undefined) changes.push(`tahmin: ${P.formatEstimate(args.estimateMin)}`);

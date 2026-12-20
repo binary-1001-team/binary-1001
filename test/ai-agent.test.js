@@ -2,7 +2,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server/app.js';
-import { callGeminiPlanner } from '../server/ai.js';
+import { callGeminiPlanner, AI_TOOL_DECLARATIONS } from '../server/ai.js';
 
 let app;
 let base;
@@ -265,4 +265,18 @@ test('callGeminiPlanner: x-goog-api-key başlığını kullanır ve çoklu funct
   assert.equal(out.reply, '2 bug görevini silmek için plan hazırladım.');
   assert.equal(out.calls.length, 2);
   assert.deepEqual(out.calls[0], { tool: 'delete_task', args: { taskKey: 'AIT-1' } });
+});
+
+test('AI_TOOL_DECLARATIONS: Gemini şemasında boş enum değeri bulunmaz', () => {
+  for (const decl of AI_TOOL_DECLARATIONS) {
+    for (const [propName, prop] of Object.entries(decl.parameters?.properties || {})) {
+      if (Array.isArray(prop.enum)) {
+        assert.ok(prop.enum.length > 0, `${decl.name}.${propName} enum boş olmamalı`);
+        for (const v of prop.enum) {
+          assert.equal(typeof v, 'string');
+          assert.ok(v.trim().length > 0, `${decl.name}.${propName} enum içinde boş dize olmamalı`);
+        }
+      }
+    }
+  }
 });
