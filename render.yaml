@@ -16,3 +16,5 @@ services:
         value: Europe/Istanbul
       - key: AUTO_SEED_DEMO
         value: "1"
+      - key: GEMINI_API_KEY
+        sync: false

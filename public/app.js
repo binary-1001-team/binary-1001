@@ -719,30 +719,54 @@ function closeModal() {
   if (location.hash.includes('task=')) history.replaceState(null, '', location.hash.replace(/[?&]task=\d+/, '').replace(/\?$/, ''));
 }
 
-// ---------------------------------------------------------------------- hızlı komut satırı (FR-06)
-async function openPalette() {
+// ---------------------------------------------------------------------- hızlı komut satırı (FR-06) + AI Agent (Gemini)
+const AI_TOOL_ICON = {
+  create_task: '➕',
+  update_task: '✎',
+  move_task: '➡',
+  delete_task: '🗑',
+  add_subtask: '☑',
+  toggle_subtask: '✔',
+  add_comment: '💬',
+  add_dependency: '🔗',
+  create_tag: '🏷',
+};
+const AI_EXAMPLES = [
+  'bug etiketi olan görevleri sil',
+  'gecikmiş görevleri acil yap ve Devam Ediyor sütununa taşı',
+  'Mobil ödeme testi için 3 alt görevli yüksek öncelikli görev aç ve ayse’ye ata',
+  'Bu projedeki gecikmiş ve acil görevleri özetle',
+];
+
+async function openPalette(initialMode = 'quick') {
   if ($('#palette-overlay') || state.focus) return;
   if (!state.me) return;
   let pid = state.proj?.project.id || null;
   if (!pid) {
     if (!state.projects.length) state.projects = await api('GET', '/api/projects');
-    const usable = state.projects.filter((p) => p.role !== 'izleyici');
-    if (!usable.length) return toast('Görev oluşturabileceğiniz bir proje yok', 'error');
+    const usable = initialMode === 'ai' ? state.projects : state.projects.filter((p) => p.role !== 'izleyici');
+    if (!usable.length) return toast('İşlem yapabileceğiniz bir proje yok', 'error');
     pid = usable[0].id;
-  } else if (!state.proj.can.writeTask) return toast('Bu projede görev oluşturma yetkiniz yok (İzleyici)', 'error');
+  } else if (initialMode === 'quick' && !state.proj.can.writeTask) {
+    initialMode = 'ai';
+  }
 
   let meta = state.proj?.project.id === pid ? state.proj : await api('GET', '/api/projects/' + pid);
+  let mode = initialMode;
   let pendingConfirm = false;
-  const overlay = h('div', { class: 'overlay palette-overlay', id: 'palette-overlay', onmousedown: (e) => { if (e.target === overlay) close(); } });
+  let aiStatus = null;
+  let aiBusy = false;
+
+  const overlay = h('div', { class: 'overlay palette-overlay', id: 'palette-overlay', onmousedown: (e) => { if (e.target === overlay && !aiBusy) close(); } });
   const close = () => overlay.remove();
+
+  // ---- Mod 1: Hızlı görev (FR-06)
   const inputWrap = h('div', { class: 'ac-wrap' });
-  const input = h('input', { type: 'text', class: 'cmd', placeholder: 'Login hatası @ayse #bug !yuksek ^12.10', autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'text', class: 'cmd', placeholder: 'Login hatası @ayse #bug !yuksek ^12.10  (AI için ? yazın)', autocomplete: 'off', spellcheck: 'false' });
   inputWrap.append(input);
   attachAutocomplete(input, () => ({ members: meta.members, tags: meta.tags })); // Enter'ı önce o yakalamalı
   const chips = h('div', { class: 'chips' });
   const msg = h('div', {});
-  const projSel = state.proj ? null : h('select', { style: { width: 'auto', marginBottom: '10px' }, onchange: async (e) => { pid = +e.target.value; meta = await api('GET', '/api/projects/' + pid); preview(); } },
-    state.projects.filter((p) => p.role !== 'izleyici').map((p) => h('option', { value: p.id }, `${p.code} · ${p.name}`)));
 
   const preview = () => {
     pendingConfirm = false;
@@ -765,7 +789,7 @@ async function openPalette() {
     for (const e of input.value.trim() ? cmd.errors.filter((x) => !(cmd.template && x.code === 'no_title')) : []) out.push(h('span', { class: 'chip bad' }, '⚠ ' + e.msg));
     chips.replaceChildren(...out);
   };
-  const submit = async (confirm = false) => {
+  const submitQuick = async (confirm = false) => {
     msg.replaceChildren();
     const cmd = parseCommand(input.value);
     const errs = cmd.errors.filter((x) => !(cmd.template && x.code === 'no_title'));
@@ -779,7 +803,7 @@ async function openPalette() {
       if (r.needsConfirm) {
         pendingConfirm = true;
         msg.replaceChildren(h('div', { class: 'confirm-box' }, r.warnings.map((w) => h('div', {}, '⚠ ' + w)),
-          h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn primary sm', onclick: () => submit(true) }, 'Devam et ve oluştur (Enter)'), h('button', { class: 'btn sm', onclick: () => { pendingConfirm = false; msg.replaceChildren(); input.focus(); } }, 'Düzenle'))));
+          h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn primary sm', onclick: () => submitQuick(true) }, 'Devam et ve oluştur (Enter)'), h('button', { class: 'btn sm', onclick: () => { pendingConfirm = false; msg.replaceChildren(); input.focus(); } }, 'Düzenle'))));
         return;
       }
       close();
@@ -790,22 +814,185 @@ async function openPalette() {
       msg.replaceChildren(h('div', { class: 'err' }, e.message));
     }
   };
-  input.addEventListener('input', preview);
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); submit(pendingConfirm); }
+  input.addEventListener('input', () => {
+    if (input.value === '?') {
+      input.value = '';
+      switchMode('ai');
+      return;
+    }
+    preview();
   });
-  overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
-  document.body.append(overlay);
-  overlay.append(h('div', { class: 'palette', role: 'dialog', 'aria-label': 'Hızlı görev' },
-    projSel, inputWrap, chips, msg,
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submitQuick(pendingConfirm); }
+  });
+
+  // ---- Mod 2: AI Agent (Gemini Function Calling)
+  const aiInput = h('input', { type: 'text', class: 'cmd', id: 'ai-cmd-input', placeholder: 'Doğal Türkçe komut yazın… örn. bug etiketi olan görevleri sil', autocomplete: 'off' });
+  const aiPlanBtn = h('button', { class: 'btn primary', type: 'button', id: 'ai-plan-btn' }, '✨ Planla');
+  const aiBody = h('div', { class: 'ai-body' });
+  const aiHint = h('div', { class: 'ai-examples' },
+    h('span', { class: 'hint' }, 'Örnekler:'),
+    ...AI_EXAMPLES.map((ex) => h('button', { type: 'button', class: 'ai-ex', onclick: () => { aiInput.value = ex; aiInput.focus(); } }, ex)));
+
+  const renderAiIdle = () => {
+    const statusNote = aiStatus && !aiStatus.enabled
+      ? h('div', { class: 'confirm-box', style: { marginTop: '8px' } }, '⚠ Sunucuda ', h('code', {}, 'GEMINI_API_KEY'), ' tanımlı değil. Yerelde ortam değişkeni olarak veya Render → Environment Variables bölümünden ekleyin.')
+      : null;
+    aiBody.replaceChildren(aiHint, statusNote);
+  };
+
+  const runAiPlan = async () => {
+    const prompt = aiInput.value.trim();
+    if (!prompt || aiBusy) return;
+    aiBusy = true;
+    aiInput.disabled = true;
+    aiPlanBtn.disabled = true;
+    aiBody.replaceChildren(h('div', { class: 'ai-loading' }, '✨ Gemini araç planı hazırlıyor…'));
+    try {
+      const plan = await api('POST', `/api/projects/${pid}/ai/plan`, { prompt });
+      renderAiPlan(plan);
+    } catch (e) {
+      aiBody.replaceChildren(h('div', { class: 'err', style: { marginTop: '10px' } }, e.message), aiHint);
+    } finally {
+      aiBusy = false;
+      aiInput.disabled = false;
+      aiPlanBtn.disabled = false;
+    }
+  };
+
+  const renderAiPlan = (plan) => {
+    const replyEl = plan.reply ? h('div', { class: 'ai-reply' }, plan.reply) : null;
+    if (!plan.actions?.length) {
+      aiBody.replaceChildren(
+        replyEl || h('div', { class: 'ai-reply' }, 'Herhangi bir değişiklik eylemi planlanmadı.'),
+        h('div', { class: 'row', style: { marginTop: '10px', justifyContent: 'flex-end' } },
+          h('button', { class: 'btn sm', type: 'button', onclick: () => { renderAiIdle(); aiInput.focus(); } }, 'Yeni komut'),
+          h('button', { class: 'btn sm primary', type: 'button', onclick: close }, 'Kapat')));
+      return;
+    }
+
+    const checks = plan.actions.map((a) => ({ action: a, checked: Boolean(a.allowed) }));
+    const execBtn = h('button', { type: 'button', class: 'btn' });
+
+    const syncExecBtn = () => {
+      const selected = checks.filter((x) => x.checked && x.action.allowed);
+      const anyDanger = selected.some((x) => x.action.danger);
+      execBtn.disabled = !selected.length || aiBusy;
+      execBtn.className = 'btn ' + (anyDanger ? 'danger-solid' : 'primary');
+      execBtn.textContent = selected.length ? `${selected.length} eylemi uygula` : 'Eylem seçin';
+    };
+
+    const listEl = h('div', { class: 'ai-plan-list' }, checks.map((entry) => {
+      const a = entry.action;
+      const cb = h('input', {
+        type: 'checkbox',
+        checked: entry.checked,
+        disabled: !a.allowed,
+        onchange: (e) => { entry.checked = e.target.checked; syncExecBtn(); },
+      });
+      return h('label', { class: 'ai-plan-item' + (a.danger ? ' danger' : '') + (!a.allowed ? ' blocked' : '') },
+        cb,
+        h('span', { class: 'ai-ico' }, AI_TOOL_ICON[a.tool] || '⚙'),
+        h('span', { class: 'ai-sum' }, a.summary, a.reason ? h('span', { class: 'ai-reason' }, ` — ${a.reason}`) : null),
+        a.danger && a.allowed ? h('span', { class: 'ai-badge danger' }, 'Silme') : null);
+    }));
+
+    execBtn.onclick = async () => {
+      const selected = checks.filter((x) => x.checked && x.action.allowed).map((x) => ({ tool: x.action.tool, args: x.action.args }));
+      if (!selected.length || aiBusy) return;
+      aiBusy = true;
+      aiInput.disabled = true;
+      aiPlanBtn.disabled = true;
+      execBtn.disabled = true;
+      execBtn.textContent = 'Uygulanıyor…';
+      try {
+        const res = await api('POST', `/api/projects/${pid}/ai/execute`, { actions: selected });
+        if (state.proj?.project.id === pid) state.view?.refresh?.();
+        meta = await api('GET', '/api/projects/' + pid);
+        if (res.executed) toast(`✨ ${res.executed} eylem uygulandı${res.failed ? `, ${res.failed} hata` : ''}`, res.failed ? 'error' : 'ok');
+        else toast('Hiçbir eylem uygulanamadı', 'error');
+        aiBody.replaceChildren(
+          h('div', { class: 'ai-plan-list' }, res.results.map((r) =>
+            h('div', { class: 'ai-plan-item ' + (r.ok ? 'done' : 'blocked') },
+              h('span', { class: 'ai-ico' }, r.ok ? '✔' : '✖'),
+              h('span', { class: 'ai-sum' }, r.ok ? r.summary : `${r.tool}: ${r.error}`)))),
+          h('div', { class: 'row', style: { marginTop: '10px', justifyContent: 'flex-end' } },
+            h('button', { class: 'btn sm', type: 'button', onclick: () => { aiInput.value = ''; renderAiIdle(); aiInput.focus(); } }, 'Yeni komut'),
+            h('button', { class: 'btn sm primary', type: 'button', onclick: close }, 'Kapat')));
+      } catch (e) {
+        toast(e.message, 'error');
+        syncExecBtn();
+      } finally {
+        aiBusy = false;
+        aiInput.disabled = false;
+        aiPlanBtn.disabled = false;
+      }
+    };
+
+    syncExecBtn();
+    aiBody.replaceChildren(
+      replyEl,
+      h('div', { class: 'ai-plan-head' }, `Planlanan eylemler (${plan.actions.length})`, h('span', { class: 'muted' }, ` · ${plan.model}`)),
+      listEl,
+      h('div', { class: 'row', style: { marginTop: '12px', justifyContent: 'flex-end', gap: '8px' } },
+        h('button', { class: 'btn', type: 'button', onclick: () => { renderAiIdle(); aiInput.focus(); } }, 'Vazgeç'),
+        execBtn));
+  };
+
+  aiPlanBtn.onclick = runAiPlan;
+  aiInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); runAiPlan(); }
+  });
+
+  const projList = state.projects.length ? state.projects : [];
+  const projSel = state.proj ? null : h('select', { style: { width: 'auto' }, onchange: async (e) => { pid = +e.target.value; meta = await api('GET', '/api/projects/' + pid); if (mode === 'quick') preview(); } },
+    projList.map((p) => h('option', { value: p.id, selected: p.id === pid }, `${p.code} · ${p.name}`)));
+
+  const quickPanel = h('div', {},
+    inputWrap, chips, msg,
     h('div', { class: 'hint', style: { marginTop: '10px' } },
       h('code', {}, '@kişi'), ' ', h('code', {}, '#etiket'), ' ', h('code', {}, '!öncelik'), ' (dusuk, orta, yuksek, acil) ', h('code', {}, '^tarih'), ' (12.10, yarin, cuma) ', h('code', {}, '~süre'), ' (4s, 30d) · ',
-      h('kbd', {}, 'Enter'), ' oluştur · ', h('kbd', {}, 'Esc'), ' kapat')));
-  input.focus();
-  preview();
+      h('kbd', {}, 'Enter'), ' oluştur · ', h('kbd', {}, 'Esc'), ' kapat'));
+  const aiPanel = h('div', {},
+    h('div', { class: 'ai-input-row' }, aiInput, aiPlanBtn),
+    aiBody,
+    h('div', { class: 'hint', style: { marginTop: '10px' } },
+      'Gemini araçları: görev oluştur, güncelle, taşı, sil, alt görev, yorum, bağımlılık, etiket · ',
+      h('kbd', {}, 'Enter'), ' planla · ', h('kbd', {}, 'Esc'), ' kapat'));
+
+  const tabQuick = h('button', { type: 'button', class: 'pal-tab', onclick: () => switchMode('quick') }, '⚡ Hızlı görev');
+  const tabAi = h('button', { type: 'button', class: 'pal-tab', id: 'ai-agent-tab', onclick: () => switchMode('ai') }, '✨ AI Agent');
+
+  const switchMode = (next) => {
+    if (next === 'quick' && !meta.can.writeTask) return toast('Bu projede görev oluşturma yetkiniz yok (İzleyici)', 'error');
+    mode = next;
+    tabQuick.classList.toggle('on', mode === 'quick');
+    tabAi.classList.toggle('on', mode === 'ai');
+    quickPanel.hidden = mode !== 'quick';
+    aiPanel.hidden = mode !== 'ai';
+    if (mode === 'quick') { input.focus(); preview(); }
+    else {
+      if (!aiStatus) {
+        api('GET', '/api/ai/status').then((s) => { aiStatus = s; if (mode === 'ai' && !aiBody.querySelector('.ai-plan-list')) renderAiIdle(); }).catch(() => {});
+      }
+      if (!aiBody.children.length) renderAiIdle();
+      aiInput.focus();
+    }
+  };
+
+  overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !aiBusy) close(); });
+  document.body.append(overlay);
+  overlay.append(h('div', { class: 'palette', role: 'dialog', 'aria-label': 'Komut paleti' },
+    h('div', { class: 'pal-head' },
+      h('div', { class: 'pal-tabs' }, tabQuick, tabAi),
+      h('span', { class: 'spacer' }),
+      projSel),
+    quickPanel,
+    aiPanel));
+  switchMode(mode);
 }
 document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(e.shiftKey ? 'ai' : 'quick'); }
   else if (e.key === 'Escape' && !$('#palette-overlay')) { if (!state.modal?.exitFocus?.()) closeModal(); } // Odak Modu açıksa Esc önce ondan çıkar
 });
 

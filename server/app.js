@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, hashToken, SESSION_TTL_MS } from './db.js';
 import * as P from '../shared/parser.js';
 import * as R from './reports.js';
+import { getAiConfig, callGeminiPlanner, resolvePlannedActions, MAX_AI_ACTIONS } from './ai.js';
 
 export const MAX_UPLOAD = 10 * 1024 * 1024; // FR-07: dosya başına en fazla 10 MB
 
@@ -98,7 +99,7 @@ const MIME = {
 };
 
 // ================================================================ uygulama
-export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = null } = {}) {
+export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = null, aiPlanner = null } = {}) {
   if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   const db = openDb(dbPath);
   const tempUploads = !uploadDir && dbPath === ':memory:';
@@ -701,6 +702,332 @@ export function createApp({ dbPath = 'data/app.db', backups = true, uploadDir = 
     });
     emit(pid, { type: 'changed', taskId: task.id });
     return { created: true, task, warnings };
+  });
+
+  // ---- AI Agent (Gemini Function Calling: planla → onayla → uygula)
+  route('GET', '/api/ai/status', () => {
+    const cfg = getAiConfig();
+    return { enabled: Boolean(aiPlanner || cfg.enabled), model: cfg.model };
+  });
+
+  route('POST', '/api/projects/:id/ai/plan', async (c) => {
+    const pid = +c.params.id;
+    const role = needRole(c.user, pid);
+    const prompt = String(c.body.prompt ?? '').trim();
+    if (!prompt) throw bad('Bir komut veya soru yazın');
+    if (prompt.length > 1000) throw bad('Komut en fazla 1000 karakter olabilir');
+
+    const proj = S('SELECT id, name, code, description FROM projects WHERE id=?').get(pid);
+    const columns = getColumns(pid);
+    const members = getMembers(pid);
+    const tags = getTags(pid);
+    const tasks = getTasks(pid);
+    const subtasksByTask = new Map();
+    for (const s of S('SELECT s.task_id, s.title, s.is_completed FROM subtasks s JOIN tasks t ON t.id=s.task_id WHERE t.project_id=? ORDER BY s.position, s.id').all(pid)) {
+      if (!subtasksByTask.has(s.task_id)) subtasksByTask.set(s.task_id, []);
+      subtasksByTask.get(s.task_id).push({ title: s.title, isCompleted: !!s.is_completed });
+    }
+
+    const context = {
+      today: todayISO(),
+      currentUser: { name: c.user.name, handle: c.user.handle, role },
+      project: proj,
+      columns: columns.map((col) => ({ name: col.name, kind: col.kind })),
+      members: members.map((m) => ({ name: m.name, handle: m.handle, role: m.role })),
+      tags: tags.map((g) => g.name),
+      tasks: tasks.slice(0, 120).map((t) => ({
+        key: t.key,
+        title: t.title,
+        column: t.column.name,
+        assignee: t.assignee?.handle || null,
+        priority: t.priority,
+        dueDate: t.dueDate,
+        overdue: t.overdue,
+        estimateMin: t.estimateMin,
+        tags: t.tags.map((g) => g.name),
+        isBlocked: t.isBlocked,
+        subtasks: subtasksByTask.get(t.id) || [],
+      })),
+    };
+
+    const cfg = getAiConfig();
+    let plan;
+    try {
+      plan = aiPlanner
+        ? await aiPlanner({ prompt, context, user: c.user, pid })
+        : await callGeminiPlanner({ prompt, context, apiKey: cfg.apiKey, model: cfg.model });
+    } catch (e) {
+      throw new HttpError(e.status || 502, e.message || 'AI planlama hatası');
+    }
+
+    const actions = resolvePlannedActions({
+      calls: plan.calls || [],
+      tasks,
+      columns,
+      members,
+      canWrite: CAN.writeTask.includes(role),
+      canDeleteAny: CAN.deleteAnyTask.includes(role),
+      userId: c.user.id,
+    });
+    return {
+      prompt,
+      model: plan.model || cfg.model,
+      reply: plan.reply || '',
+      actions,
+      hasDanger: actions.some((a) => a.danger && a.allowed),
+    };
+  });
+
+  route('POST', '/api/projects/:id/ai/execute', (c) => {
+    const pid = +c.params.id;
+    const role = needRole(c.user, pid);
+    const items = Array.isArray(c.body.actions) ? c.body.actions : null;
+    if (!items || !items.length) throw bad('Uygulanacak en az bir eylem gerekli');
+    if (items.length > MAX_AI_ACTIONS) throw bad(`Tek seferde en fazla ${MAX_AI_ACTIONS} eylem uygulanabilir`);
+
+    const canWrite = CAN.writeTask.includes(role);
+    const canDeleteAny = CAN.deleteAnyTask.includes(role);
+    const findTaskRow = (key) => {
+      const m = String(key || '').trim().toUpperCase().match(/^([A-Z0-9]+)-(\d+)$/);
+      if (!m) return null;
+      return S('SELECT t.* FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.project_id=? AND UPPER(p.code)=? AND t.number=?').get(pid, m[1], +m[2]) || null;
+    };
+    const findColRow = (name) => {
+      const n = P.norm(String(name || '').trim());
+      const cols = getColumns(pid);
+      return cols.find((x) => P.norm(x.name) === n) || cols.find((x) => P.norm(x.name).includes(n)) || null;
+    };
+
+    const results = [];
+    let executed = 0;
+    let failed = 0;
+
+    for (let i = 0; i < items.length; i++) {
+      const tool = String(items[i]?.tool || '');
+      const args = items[i]?.args && typeof items[i].args === 'object' ? items[i].args : {};
+      try {
+        if (tool === 'create_task') {
+          if (!canWrite) throw forbidden('Görev oluşturma yetkiniz yok');
+          const input = { title: args.title };
+          if (args.description !== undefined) input.description = args.description;
+          if (args.assigneeHandle) input.assignee = args.assigneeHandle;
+          if (args.priority) input.priority = args.priority;
+          if (args.dueDate) input.dueDate = args.dueDate;
+          if (args.estimateMin != null) input.estimateMin = Number(args.estimateMin);
+          if (Array.isArray(args.tags)) input.tags = args.tags;
+          if (args.columnName) {
+            const col = findColRow(args.columnName);
+            if (!col) throw bad(`Sütun bulunamadı: ${args.columnName}`);
+            input.columnId = col.id;
+          }
+          const data = normalizeTaskInput(pid, input, { partial: false });
+          const created = createTask(pid, c.user, data);
+          if (Array.isArray(args.subtasks) && args.subtasks.length) {
+            const now = Date.now();
+            args.subtasks.slice(0, 20).forEach((st, idx) => {
+              const title = String(st || '').trim();
+              if (title && title.length <= 200) {
+                S('INSERT INTO subtasks(task_id,title,is_completed,position,created_at) VALUES(?,?,0,?,?)').run(created.id, title, idx + 1, now);
+              }
+            });
+          }
+          results.push({ index: i, tool, ok: true, key: created.key, summary: `${created.key} oluşturuldu: ${created.title}` });
+          executed++;
+        } else if (tool === 'delete_task') {
+          const row = findTaskRow(args.taskKey);
+          if (!row) throw notFound(`Görev bulunamadı: ${args.taskKey}`);
+          const okDel = canDeleteAny || (role === 'takim_uyesi' && row.creator_id === c.user.id);
+          if (!okDel) throw forbidden('Yalnızca kendi açtığınız görevleri silebilirsiniz');
+          const task = getTask(pid, row.id);
+          const files = S('SELECT stored_name n FROM attachments WHERE task_id=?').all(row.id).map((x) => x.n);
+          tx(() => {
+            recordEvent(row.id, pid, 'deleted', null);
+            logActivity(pid, task, c.user.id, 'task_deleted', { key: task.key, title: task.title });
+            S('DELETE FROM tasks WHERE id=?').run(row.id);
+          });
+          purgeFiles(files);
+          results.push({ index: i, tool, ok: true, key: task.key, summary: `${task.key} silindi: ${task.title}` });
+          executed++;
+        } else if (tool === 'move_task') {
+          if (!canWrite) throw forbidden('Görev taşıma yetkiniz yok');
+          const row = findTaskRow(args.taskKey);
+          if (!row) throw notFound(`Görev bulunamadı: ${args.taskKey}`);
+          const col = findColRow(args.columnName);
+          if (!col) throw bad(`Sütun bulunamadı: ${args.columnName}`);
+          const before = getTask(pid, row.id);
+          tx(() => {
+            const maxPos = S('SELECT COALESCE(MAX(position),0) m FROM tasks WHERE column_id=? AND id!=?').get(col.id, row.id).m;
+            const now = Date.now();
+            if (col.id !== before.column.id) {
+              const fields = ['column_id=?', 'position=?', 'updated_at=?'];
+              const vals = [col.id, maxPos + 1, now];
+              if (col.kind === 'progress' && !before.inProgressAt) (fields.push('in_progress_at=?'), vals.push(now));
+              fields.push('done_at=?');
+              vals.push(col.kind === 'done' ? now : null);
+              S(`UPDATE tasks SET ${fields.join(',')} WHERE id=?`).run(...vals, row.id);
+              recordEvent(row.id, pid, 'moved', col.kind);
+              logActivity(pid, before, c.user.id, 'status_changed', { from: before.column.name, to: col.name });
+              for (const w of S('SELECT user_id FROM watchers WHERE task_id=?').all(row.id)) {
+                notify(w.user_id, 'status', before, `${before.key} “${before.title}” → ${col.name} (${c.user.name})`, { actorId: c.user.id });
+              }
+            }
+          });
+          results.push({ index: i, tool, ok: true, key: before.key, summary: `${before.key} → ${col.name}` });
+          executed++;
+        } else if (tool === 'update_task') {
+          if (!canWrite) throw forbidden('Görev düzenleme yetkiniz yok');
+          const row = findTaskRow(args.taskKey);
+          if (!row) throw notFound(`Görev bulunamadı: ${args.taskKey}`);
+          const before = getTask(pid, row.id);
+          const patchBody = {};
+          if (args.title !== undefined) patchBody.title = args.title;
+          if (args.description !== undefined) patchBody.description = args.description;
+          if (args.assigneeHandle !== undefined) patchBody.assignee = args.assigneeHandle || '';
+          if (args.priority !== undefined) patchBody.priority = args.priority || '';
+          if (args.dueDate !== undefined) patchBody.dueDate = args.dueDate || '';
+          if (args.estimateMin !== undefined) patchBody.estimateMin = args.estimateMin == null ? null : Number(args.estimateMin);
+          if (Array.isArray(args.tags)) {
+            patchBody.tags = args.tags;
+          } else if (Array.isArray(args.addTags) || Array.isArray(args.removeTags)) {
+            const rem = new Set((args.removeTags || []).map((x) => P.norm(String(x).replace(/^#/, ''))));
+            const cur = before.tags.map((g) => g.name).filter((n) => !rem.has(P.norm(n)));
+            for (const add of args.addTags || []) {
+              const clean = String(add).trim().replace(/^#/, '');
+              if (clean && !cur.some((n) => P.norm(n) === P.norm(clean))) cur.push(clean);
+            }
+            patchBody.tags = cur;
+          }
+          const data = normalizeTaskInput(pid, patchBody, { partial: true });
+          tx(() => {
+            const changes = [];
+            const sets = [];
+            const vals = [];
+            const set = (col, v) => (sets.push(`${col}=?`), vals.push(v));
+            if ('title' in data && data.title !== before.title) { set('title', data.title); changes.push({ label: 'Başlık', from: before.title, to: data.title }); }
+            if ('description' in data && data.description !== before.description) { set('description', data.description); changes.push({ label: 'Açıklama', note: 'güncellendi' }); }
+            if ('assigneeId' in data && data.assigneeId !== (before.assignee?.id ?? null)) {
+              set('assignee_id', data.assigneeId);
+              const nu = data.assigneeId ? S('SELECT name FROM users WHERE id=?').get(data.assigneeId).name : '—';
+              changes.push({ label: 'Atanan', from: before.assignee?.name ?? '—', to: nu });
+            }
+            if ('priority' in data && data.priority !== before.priority) {
+              set('priority', data.priority);
+              changes.push({ label: 'Öncelik', from: FIELD_LABEL_FMT.priority(before.priority), to: FIELD_LABEL_FMT.priority(data.priority) });
+            }
+            if ('dueDate' in data && data.dueDate !== before.dueDate) {
+              set('due_date', data.dueDate);
+              changes.push({ label: 'Son tarih', from: FIELD_LABEL_FMT.dueDate(before.dueDate), to: FIELD_LABEL_FMT.dueDate(data.dueDate) });
+            }
+            if ('estimateMin' in data && data.estimateMin !== before.estimateMin) {
+              set('estimate_min', data.estimateMin);
+              changes.push({ label: 'Tahmini süre', from: FIELD_LABEL_FMT.estimate(before.estimateMin), to: FIELD_LABEL_FMT.estimate(data.estimateMin) });
+            }
+            if ('tagNames' in data) {
+              const ids = ensureTags(pid, data.tagNames);
+              const oldIds = before.tags.map((t) => t.id);
+              if (ids.slice().sort().join() !== oldIds.slice().sort().join()) {
+                S('DELETE FROM task_tags WHERE task_id=?').run(row.id);
+                for (const id of ids) S('INSERT INTO task_tags(task_id,tag_id) VALUES(?,?)').run(row.id, id);
+                const names = ids.map((id) => S('SELECT name FROM tags WHERE id=?').get(id).name);
+                changes.push({ label: 'Etiketler', from: before.tags.map((t) => t.name).join(', ') || '—', to: names.join(', ') || '—' });
+              }
+            }
+            if (changes.length) {
+              set('updated_at', Date.now());
+              S(`UPDATE tasks SET ${sets.join(',')} WHERE id=?`).run(...vals, row.id);
+              for (const ch of changes) logActivity(pid, before, c.user.id, 'field_changed', ch);
+              if ('assigneeId' in data && data.assigneeId && data.assigneeId !== before.assignee?.id) {
+                watch(row.id, data.assigneeId);
+                notify(data.assigneeId, 'assigned', before, `${before.key} “${before.title}” görevi sana atandı (${c.user.name})`, { actorId: c.user.id });
+              }
+            }
+          });
+          results.push({ index: i, tool, ok: true, key: before.key, summary: `${before.key} güncellendi` });
+          executed++;
+        } else if (tool === 'add_subtask') {
+          if (!canWrite) throw forbidden('Alt görev ekleme yetkiniz yok');
+          const row = findTaskRow(args.taskKey);
+          if (!row) throw notFound(`Görev bulunamadı: ${args.taskKey}`);
+          const title = String(args.title || '').trim();
+          if (!title || title.length > 200) throw bad('Alt görev başlığı gerekli');
+          const pos = S('SELECT COALESCE(MAX(position),0) m FROM subtasks WHERE task_id=?').get(row.id).m + 1;
+          S('INSERT INTO subtasks(task_id,title,is_completed,position,created_at) VALUES(?,?,0,?,?)').run(row.id, title, pos, Date.now());
+          results.push({ index: i, tool, ok: true, key: String(args.taskKey).toUpperCase(), summary: `${args.taskKey} alt görev eklendi: ${title}` });
+          executed++;
+        } else if (tool === 'toggle_subtask') {
+          if (!canWrite) throw forbidden('Alt görev güncelleme yetkiniz yok');
+          const row = findTaskRow(args.taskKey);
+          if (!row) throw notFound(`Görev bulunamadı: ${args.taskKey}`);
+          const want = P.norm(String(args.subtaskTitle || '').trim());
+          const subs = S('SELECT id, title FROM subtasks WHERE task_id=?').all(row.id);
+          const sub = subs.find((s) => P.norm(s.title) === want) || subs.find((s) => P.norm(s.title).includes(want));
+          if (!sub) throw notFound(`Alt görev bulunamadı: ${args.subtaskTitle}`);
+          S('UPDATE subtasks SET is_completed=? WHERE id=?').run(args.isCompleted ? 1 : 0, sub.id);
+          results.push({ index: i, tool, ok: true, key: String(args.taskKey).toUpperCase(), summary: `${args.taskKey} alt görev: ${sub.title}` });
+          executed++;
+        } else if (tool === 'add_comment') {
+          if (!canWrite) throw forbidden('Yorum ekleme yetkiniz yok');
+          const row = findTaskRow(args.taskKey);
+          if (!row) throw notFound(`Görev bulunamadı: ${args.taskKey}`);
+          const body = String(args.body || '').trim();
+          if (!body || body.length > 5000) throw bad('Geçersiz yorum metni');
+          const task = getTask(pid, row.id);
+          tx(() => {
+            S('INSERT INTO comments(task_id,user_id,body,created_at) VALUES(?,?,?,?)').run(row.id, c.user.id, body, Date.now());
+            watch(row.id, c.user.id);
+            logActivity(pid, task, c.user.id, 'comment_added', {});
+            const seen = new Set();
+            for (const m of body.matchAll(/@([\p{L}\p{N}_]+)/gu)) {
+              const u = memberByHandle(pid, m[1]);
+              if (u && !seen.has(u.id)) {
+                seen.add(u.id);
+                watch(row.id, u.id);
+                notify(u.id, 'mention', task, `${c.user.name} ${task.key} yorumunda senden bahsetti`, { actorId: c.user.id });
+              }
+            }
+          });
+          results.push({ index: i, tool, ok: true, key: task.key, summary: `${task.key} yorum eklendi` });
+          executed++;
+        } else if (tool === 'add_dependency') {
+          if (!canWrite) throw forbidden('Bağımlılık ekleme yetkiniz yok');
+          const row = findTaskRow(args.taskKey);
+          const dep = findTaskRow(args.dependsOnTaskKey);
+          if (!row || !dep) throw notFound('Görev bulunamadı');
+          if (row.id === dep.id) throw bad('Bir görev kendisine bağımlı olamaz');
+          if (S('SELECT 1 FROM task_dependencies WHERE task_id=? AND depends_on_task_id=?').get(row.id, dep.id)) {
+            throw new HttpError(409, 'Bu görev bağımlılığı zaten mevcut');
+          }
+          const cycle = S(
+            `WITH RECURSIVE reachable(id) AS (
+               SELECT depends_on_task_id FROM task_dependencies WHERE task_id=?
+               UNION
+               SELECT td.depends_on_task_id FROM task_dependencies td JOIN reachable r ON td.task_id=r.id
+             )
+             SELECT 1 FROM reachable WHERE id=? LIMIT 1`
+          ).get(dep.id, row.id);
+          if (cycle) throw bad('Döngüsel görev bağımlılığı oluşturulamaz');
+          S('INSERT INTO task_dependencies(task_id,depends_on_task_id,created_at) VALUES(?,?,?)').run(row.id, dep.id, Date.now());
+          results.push({ index: i, tool, ok: true, key: String(args.taskKey).toUpperCase(), summary: `${args.taskKey} → ${args.dependsOnTaskKey} bağımlılığı eklendi` });
+          executed++;
+        } else if (tool === 'create_tag') {
+          if (!canWrite) throw forbidden('Etiket oluşturma yetkiniz yok');
+          ensureTags(pid, [args.name]);
+          if (args.color && /^#[0-9a-f]{6}$/i.test(args.color)) {
+            S('UPDATE tags SET color=? WHERE project_id=? AND norm_name=?').run(args.color, pid, P.norm(String(args.name).replace(/^#/, '')));
+          }
+          results.push({ index: i, tool, ok: true, summary: `#${String(args.name).replace(/^#/, '')} etiketi oluşturuldu` });
+          executed++;
+        } else {
+          throw bad(`Desteklenmeyen araç: ${tool}`);
+        }
+      } catch (e) {
+        failed++;
+        results.push({ index: i, tool, ok: false, error: e.message || 'İşlem başarısız' });
+      }
+    }
+
+    if (executed > 0) emit(pid, { type: 'changed' });
+    return { executed, failed, results };
   });
 
   function taskAccess(c, { write = false } = {}) {
