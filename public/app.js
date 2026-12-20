@@ -850,8 +850,10 @@ async function openPalette(initialMode = 'quick') {
     aiBody.replaceChildren(h('div', { class: 'ai-loading' }, '✨ Gemini araç planı hazırlıyor…'));
     try {
       const plan = await api('POST', `/api/projects/${pid}/ai/plan`, { prompt });
+      aiBusy = false;
       renderAiPlan(plan);
     } catch (e) {
+      aiBusy = false;
       aiBody.replaceChildren(h('div', { class: 'err', style: { marginTop: '10px' } }, e.message), aiHint);
     } finally {
       aiBusy = false;
